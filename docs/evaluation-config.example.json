@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "note": "EXAMPLE, NOT VERIFIED. Values of the recorded scenario in docs/M2_DATA_CONTRACT.md section 8.6, with the 40 bps maker rate the owner read on 2026-09-23. Replace this note and every value with your own.",
+  "makerFeeBps": 40,
+  "placementCost": "0",
+  "cancelCost": "0",
+  "orderLatencyMs": 50,
+  "cancelLatencyMs": 50,
+  "maxStalenessMs": 500,
+  "orderQty": "0.001",
+  "maxPosition": "0.005",
+  "maxLoss": "20",
+  "candidates": [
+    { "id": "mm-2bps-unsteered", "halfSpreadBps": 2, "steered": false },
+    { "id": "mm-2bps-steered", "halfSpreadBps": 2, "steered": true },
+    { "id": "mm-4bps-unsteered", "halfSpreadBps": 4, "steered": false },
+    { "id": "mm-4bps-steered", "halfSpreadBps": 4, "steered": true }
+  ]
+}
