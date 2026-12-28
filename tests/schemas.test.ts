@@ -327,6 +327,20 @@ describe('fixture.v2 schema', () => {
     expect(reasons(own.errors)).toEqual([]);
   });
 
+  // Section 5.2 uses the raw file index, even when a new segment starts in the same file.
+  it.each([
+    ['event_book', 'header_recorded_qty8'],
+    ['event_trade', 'header_recorded_qty8'],
+    ['event_book_qty6', 'header_recorded_qty6'],
+    ['event_trade_qty6', 'header_recorded_qty6'],
+  ] as const)('derives the documented %s eventId from its capture and rawRef', (event, header) => {
+    const { captureId, rawFiles } = fixtureExamples[header]!.provenance.capture;
+    const { eventId, rawRef } = fixtureExamples[event]!;
+    const { fileIndex, record, element } = rawRef;
+    expect(rawFiles).toContainEqual(expect.objectContaining({ fileIndex }));
+    expect(eventId).toBe([captureId, fileIndex, record, element].join(':'));
+  });
+
   it('rejects a line that is neither a header nor an event', () => {
     expect(fixture({ type: 'quote', seq: 0 })).toBe(false);
   });
