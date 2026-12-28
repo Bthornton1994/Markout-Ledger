@@ -11,21 +11,49 @@
     "sizeDecimal": { "type": "string", "pattern": "^[0-9]+\\.([0-9]{6}|[0-9]{8})$", "description": "non-negative decimal with six places (qtyScale 1000000) or eight places (qtyScale 100000000). A single JSONL line cannot see the header, so a line accepts either width. A recorded fixture's lines together must match $defs/fixtureLines, which rejects an event size whose width is not decimalsOf(header.qtyScale)" },
     "qtySized6": {
       "type": "object",
-      "properties": {
-        "size": { "$ref": "#/$defs/sizeDecimal6" },
-        "lotSize": { "$ref": "#/$defs/sizeDecimal6" },
-        "bids": { "type": "array", "items": { "type": "object", "properties": { "size": { "$ref": "#/$defs/sizeDecimal6" } } } },
-        "asks": { "type": "array", "items": { "type": "object", "properties": { "size": { "$ref": "#/$defs/sizeDecimal6" } } } }
-      }
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "header" } }, "required": ["type"] },
+          "then": { "type": "object", "properties": { "lotSize": { "$ref": "#/$defs/sizeDecimal6" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "trade" } }, "required": ["type"] },
+          "then": { "type": "object", "properties": { "size": { "$ref": "#/$defs/sizeDecimal6" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "book" } }, "required": ["type"] },
+          "then": {
+            "type": "object",
+            "properties": {
+              "bids": { "type": "array", "items": { "type": "object", "properties": { "size": { "$ref": "#/$defs/sizeDecimal6" } } } },
+              "asks": { "type": "array", "items": { "type": "object", "properties": { "size": { "$ref": "#/$defs/sizeDecimal6" } } } }
+            }
+          }
+        }
+      ]
     },
     "qtySized8": {
       "type": "object",
-      "properties": {
-        "size": { "$ref": "#/$defs/sizeDecimal8" },
-        "lotSize": { "$ref": "#/$defs/sizeDecimal8" },
-        "bids": { "type": "array", "items": { "type": "object", "properties": { "size": { "$ref": "#/$defs/sizeDecimal8" } } } },
-        "asks": { "type": "array", "items": { "type": "object", "properties": { "size": { "$ref": "#/$defs/sizeDecimal8" } } } }
-      }
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "header" } }, "required": ["type"] },
+          "then": { "type": "object", "properties": { "lotSize": { "$ref": "#/$defs/sizeDecimal8" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "trade" } }, "required": ["type"] },
+          "then": { "type": "object", "properties": { "size": { "$ref": "#/$defs/sizeDecimal8" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "book" } }, "required": ["type"] },
+          "then": {
+            "type": "object",
+            "properties": {
+              "bids": { "type": "array", "items": { "type": "object", "properties": { "size": { "$ref": "#/$defs/sizeDecimal8" } } } },
+              "asks": { "type": "array", "items": { "type": "object", "properties": { "size": { "$ref": "#/$defs/sizeDecimal8" } } } }
+            }
+          }
+        }
+      ]
     },
     "fixtureLines": {
       "description": "The lines of one fixture, header first. Event sizes, and the header lotSize, must have decimalsOf(header.qtyScale) places. $defs/event stays the per-line check and still accepts either width.",

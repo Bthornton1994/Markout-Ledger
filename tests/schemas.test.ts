@@ -842,6 +842,8 @@ describe('fixture.v2 schema', () => {
   };
 
   it('rejects an event size whose width is not decimalsOf(header.qtyScale), in both directions', () => {
+    expect(fixtureLines([fixtureExamples.header_recorded_qty8!, fixtureExamples.event_book!, fixtureExamples.event_trade!])).toBe(true);
+    expect(fixtureLines([fixtureExamples.header_recorded_qty6!, fixtureExamples.event_book_qty6!, fixtureExamples.event_trade_qty6!])).toBe(true);
     expect(fixtureLines(recordedLines('header_recorded_qty8', 8))).toBe(true);
     expect(fixtureLines(recordedLines('header_recorded_qty6', 6))).toBe(true);
     expect(fixtureLines(recordedLines('header_recorded_qty8', 6))).toBe(false);
@@ -852,6 +854,52 @@ describe('fixture.v2 schema', () => {
     expect(fixtureBook(sized(fixtureExamples.event_book!, 6))).toBe(true);
     expect(fixtureTrade(sized(fixtureExamples.event_trade!, 8))).toBe(true);
   });
+
+  it.each([
+    ['qtyScale 100000000', 'header_recorded_qty8', 'event_book', 'event_trade', '0.000001'],
+    ['qtyScale 1000000', 'header_recorded_qty6', 'event_book_qty6', 'event_trade_qty6', '0.00000001'],
+  ] as const)(
+    'scopes fixtureLines width checks to the matching line type at %s, preserving additive name collisions and rejecting genuine wrong widths',
+    (_label, headerName, bookName, tradeName, wrongWidth) => {
+      const makeLines = (): [Json, Json, Json] => {
+        const header = structuredClone(fixtureExamples[headerName]!);
+        const book = structuredClone(fixtureExamples[bookName]!);
+        const trade = structuredClone(fixtureExamples[tradeName]!);
+        header.eventCount = 2;
+        return [header, book, trade];
+      };
+
+      // Additive fields on non-matching line types must remain open even when their keys collide with size/lotSize/bids/asks.
+      const additive = makeLines();
+      additive[0].size = 'additive-header-size';
+      additive[0].bids = [{ size: 'not-a-decimal' }];
+      additive[0].asks = 'additive-header-asks';
+      additive[1].size = 'additive-book-size';
+      additive[1].lotSize = 42;
+      additive[2].lotSize = 'additive-trade-lot-size';
+      additive[2].bids = [{ size: 123 }];
+      additive[2].asks = [{ size: 'additive-trade-ask-size' }];
+      expect(fixtureLines(additive), JSON.stringify(reasons(fixtureLines.errors))).toBe(true);
+      expect(reasons(fixtureLines.errors)).toEqual([]);
+
+      // Genuine wrong-width controls on each governed field must still fail with pattern at the exact field path.
+      const wrongHeaderLot = makeLines();
+      wrongHeaderLot[0].lotSize = wrongWidth;
+      expectFailure(fixtureLines, wrongHeaderLot, [{ instancePath: '/0/lotSize', keyword: 'pattern' }]);
+
+      const wrongBookBid = makeLines();
+      wrongBookBid[1].bids[0].size = wrongWidth;
+      expectFailure(fixtureLines, wrongBookBid, [{ instancePath: '/1/bids/0/size', keyword: 'pattern' }]);
+
+      const wrongBookAsk = makeLines();
+      wrongBookAsk[1].asks[0].size = wrongWidth;
+      expectFailure(fixtureLines, wrongBookAsk, [{ instancePath: '/1/asks/0/size', keyword: 'pattern' }]);
+
+      const wrongTradeSize = makeLines();
+      wrongTradeSize[2].size = wrongWidth;
+      expectFailure(fixtureLines, wrongTradeSize, [{ instancePath: '/2/size', keyword: 'pattern' }]);
+    },
+  );
 });
 
 describe('normalize-report.v1 schema (closed: the data boundary of the report, contract section 5.10)', () => {
@@ -1289,7 +1337,7 @@ describe('the contract text and the schemas agree (docs/M2_DATA_CONTRACT.md)', (
     };
     const cases: [string, Record<string, Json>, (name: string) => ValidateFunction][] = [
       ['capture', captureExamples, () => capture],
-      ['fixture', fixtureExamples, (name) => (name.startsWith('header') ? fixtureHeader : name === 'event_book' ? fixtureBook : fixtureTrade)],
+      ['fixture', fixtureExamples, (name) => (name.startsWith('header') ? fixtureHeader : name.startsWith('event_book') ? fixtureBook : fixtureTrade)],
       ['report', reportExamples, () => normalizeReport],
     ];
     for (const [kind, examples, validatorFor] of cases) {
