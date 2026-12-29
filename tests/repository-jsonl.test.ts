@@ -629,7 +629,9 @@ describe('A10 file listing (the tree under test)', () => {
     expect(trackedHygieneFiles(root)).toEqual(['captures/cap-0.jsonl', 'captures/readme.txt', 'case/CAPTURES/other.txt', `deep/${REPORT_NAME}`, 'deep/captures/x.bin', 'deep/out/raw.jsonl', 'fixtures/a.jsonl', 'normalized/seg.jsonl']);
     expect(trackedOtherFiles(root)).toEqual(['deep/notes.txt']);
     expect(classifyRepoPath('deep/captures/x.bin', root)).toMatchObject({ ok: false, reason: expect.stringMatching(/under a captures\//) });
-    expect(classifyRepoPath(`deep/${REPORT_NAME}`, root)).toEqual({ ok: true, kind: 'normalize_report_v1' });
+    const reportPath = `deep/${REPORT_NAME}`;
+    expect(classifyNormalizeReport(readRepoFile(reportPath, root))).toEqual({ ok: true, kind: 'normalize_report_v1' });
+    expect(classifyRepoPath(reportPath, root)).toEqual({ ok: false, reason: 'a normalize report is private even when structurally valid' });
   });
 });
 
