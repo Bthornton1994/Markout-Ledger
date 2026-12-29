@@ -22,7 +22,8 @@ Runs that share an output folder take turns, using a `.evaluation.lock` folder t
 holds the earlier files until it is over. Three cases are not covered: a process killed at that moment, a disk that also
 refuses to put the earlier files back, and a program that reads the files at that moment. In the first two the folder stays
 and the next run stops, saying which files to move back or delete, if any, before removing it. Anything else of that name is
-left for you to look into. If only removing the folder fails, the
+left for you to look into. Cleanup removes only the files this run created or moved in (never recursively), and ambiguous,
+linked, non-file, or input-matching lock entries are left for manual inspection without delete advice. If only removing the folder fails, the
 new report is complete and the command adds a note. An output folder where the report would replace the config or a fixture
 is refused. `--prior-trials` has no default: it is the number
 of variants already tried, including discarded ones, and leaving it out would overstate the result.

@@ -106,12 +106,12 @@ async function main(): Promise<void> {
     throw new RangeError('--prior-trials is required: how many variants were already tried, discarded ones included (0 if none)');
   }
   if (values.fixtures !== undefined && values.sessions !== undefined) throw new RangeError('use either --fixtures or --sessions');
-  // Found out now rather than after a long run.
-  checkPublishable(values.out, [JSON_NAME, TEXT_NAME]);
-
   const { config: configPath } = values;
   const fixtures = values.fixtures === undefined ? null : parseFixtureList(values.fixtures);
-  checkNotInputs(values.out, [JSON_NAME, TEXT_NAME], [...(configPath === undefined ? [] : [configPath]), ...(fixtures ?? []).map((f) => f.path)]);
+  const inputs = [...(configPath === undefined ? [] : [configPath]), ...(fixtures ?? []).map((f) => f.path)];
+  // Found out now rather than after a long run.
+  checkPublishable(values.out, [JSON_NAME, TEXT_NAME], undefined, inputs);
+  checkNotInputs(values.out, [JSON_NAME, TEXT_NAME], inputs);
   const config = configPath === undefined ? defaultEvaluationConfig() : reading(`config ${configPath}`, () => parseEvaluationConfig(readFileSync(configPath, 'utf8')));
   const used: ReportConfig = { source: configPath === undefined ? 'project_defaults' : 'config_file', sha256: evaluationConfigHash(config), values: config };
 
@@ -134,7 +134,7 @@ async function main(): Promise<void> {
 
   const summary = summarize(report, used, describeGrid(header));
   // Printed only once it is on disk, so a failed run shows no verdict.
-  const remark = publishTogether(values.out, { [JSON_NAME]: JSON.stringify({ ...report, config: used }, null, 2) + '\n', [TEXT_NAME]: summary });
+  const remark = publishTogether(values.out, { [JSON_NAME]: JSON.stringify({ ...report, config: used }, null, 2) + '\n', [TEXT_NAME]: summary }, { inputs });
   console.log(summary);
   console.log(details(report));
   console.log(`\nWrote ${join(values.out, JSON_NAME)} and ${join(values.out, TEXT_NAME)}`);
