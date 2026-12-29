@@ -111,7 +111,9 @@ let reports = 0;
 function failingTests(suites, cwd = process.cwd()) {
   return new Promise((done) => {
     const report = join(scratch, `report-${reports++}.json`);
-    const child = spawn('npx', ['vitest', 'run', ...suites, '--reporter=json', `--outputFile=${report}`], { stdio: 'ignore', env: process.env, cwd });
+    // Windows ships npx as a command script. Run the locked CLI in the worker's checkout.
+    const vitest = join(cwd, 'node_modules', 'vitest', 'vitest.mjs');
+    const child = spawn(process.execPath, [vitest, 'run', ...suites, '--reporter=json', `--outputFile=${report}`], { stdio: 'ignore', env: process.env, cwd });
     child.on('close', () => {
       try {
         const parsed = JSON.parse(readFileSync(report, 'utf8'));
