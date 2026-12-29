@@ -45,20 +45,28 @@ const repoRootPath = fileURLToPath(repoRoot);
 const lstatOrNull = (path: string): Stats | null => {
   try {
     return lstatSync(path);
-  } catch {
-    return null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
   }
 };
 /** `path` with its longest existing prefix resolved through symbolic links, so a link into the repository is seen as such;
  * a dangling link on the path makes it throw. */
-const realPath = (path: string): string => {
+const realPath = (path: string): { resolved: string; missing: string[] } => {
   let head = resolve(path);
   const rest: string[] = [];
   while (lstatOrNull(head) === null) {
+    if (dirname(head) === head) throw new Error('no existing ancestor');
     rest.unshift(basename(head));
     head = dirname(head);
   }
-  return join(realpathSync(head), ...rest);
+  let resolved = realpathSync(head);
+  const missing: string[] = [];
+  for (const part of rest) {
+    resolved = join(resolved, part);
+    missing.push(resolved);
+  }
+  return { resolved, missing };
 };
 /** Whether a resolved path lies outside the repository (a name that merely starts with '..' is inside it). */
 const outsideRepository = (path: string): boolean => {
@@ -119,8 +127,9 @@ function exportVectors(out: string, streams: typeof judged, run: RunOutcome): vo
   // name different directories: a value with one is refused before anything is resolved.
   if (out.split(/[\\/]/).includes('..')) throw new Error(`CAPTURE_VECTORS_OUT must not contain a '..' segment: ${out}`);
   let resolved: string;
+  let missing: string[];
   try {
-    resolved = realPath(out);
+    ({ resolved, missing } = realPath(out));
   } catch {
     throw new Error(`CAPTURE_VECTORS_OUT cannot be resolved (a dangling link on its path, for example): ${out}`);
   }
@@ -134,33 +143,20 @@ function exportVectors(out: string, streams: typeof judged, run: RunOutcome): vo
   // The target itself may not be a link (lstat of the value as written would follow one named with a trailing '/' or
   // '/.'); from here on every call names the resolved directory, so what was checked is what is written.
   if (lstatOrNull(resolve(out))?.isSymbolicLink()) throw new Error(`CAPTURE_VECTORS_OUT must be a new directory or an existing empty one that is not a link: ${out}`);
-  const found = lstatOrNull(resolved);
-  let created = false;
-  /** The first directory mkdir created (the target or one of its parents), up to which a rollback removes. */
-  let firstCreated: string | undefined;
-  const removeCreated = (): void => {
-    if (!created) return;
-    for (let d = resolved; ; d = dirname(d)) {
-      rmdirSync(d);
-      if (d === (firstCreated ?? resolved)) break;
-    }
-  };
-  if (found === null) {
-    firstCreated = mkdirSync(resolved, { recursive: true });
-    created = true;
-  } else if (!found.isDirectory() || readdirSync(resolved).length > 0) {
+  if (missing.length === 0 && (!lstatSync(resolved).isDirectory() || readdirSync(resolved).length > 0)) {
     throw new Error(`CAPTURE_VECTORS_OUT must be a new directory or an existing empty one that is not a link: ${out}`);
   }
-  // Checked again on the directory itself, against a link swapped in between the check above and mkdir (defence in depth:
-  // without such a race the two checks agree).
-  if (!outsideRepository(realpathSync(resolved))) {
-    removeCreated();
-    throw new Error(`CAPTURE_VECTORS_OUT must be outside the repository: ${out}`);
-  }
-  // A write that fails removes the files this export created (each exclusively, so each is its own) and every directory it
-  // made, so a failed export leaves no vector unless that clean-up fails too, which it reports.
+  // Recursive mkdir can return a Windows namespaced path. Never walk upwards looking
+  // for that spelling. Record only successful exclusive creations, even on a partial failure.
+  const created: string[] = [];
   const written: string[] = [];
   try {
+    for (const dir of missing) {
+      mkdirSync(dir);
+      created.push(dir);
+    }
+    // Recheck in case an ancestor changed while the directories were being created.
+    if (!outsideRepository(realpathSync(resolved))) throw new Error(`CAPTURE_VECTORS_OUT must be outside the repository: ${out}`);
     const index = streams.map((v, k) => {
       const file = `${String(k).padStart(3, '0')}.jsonl`;
       writeNew(join(resolved, file), v.records.map((r) => JSON.stringify(r) + '\n').join(''), written);
@@ -172,7 +168,7 @@ function exportVectors(out: string, streams: typeof judged, run: RunOutcome): vo
     // reported with the error that caused it, never in its place.
     try {
       for (const path of written) rmSync(path, { force: true });
-      removeCreated();
+      for (const dir of created.reverse()) rmdirSync(dir);
     } catch (cleanup) {
       throw new Error(`${(e as Error).message}; removing what the export wrote also failed, so it may be left: ${(cleanup as Error).message}`, { cause: e });
     }
@@ -2271,6 +2267,9 @@ describe('the vector streams, for PR-1 (handoff A7(r))', () => {
       expect(readdirSync(dir)).toEqual([]);
       const empty = join(dir, 'empty');
       mkdirSync(empty);
+      // Neither the existing target nor an existing ancestor of a new target belongs to the exporter.
+      expect(() => exportVectors(join(empty, 'nested', 'streams'), streams, CLEAN)).toThrow(/BigInt/);
+      expect(readdirSync(empty)).toEqual([]);
       expect(() => exportVectors(empty, streams, CLEAN)).toThrow(/BigInt/);
       expect(readdirSync(empty)).toEqual([]);
       expect(readdirSync(dir)).toEqual(['empty']);
@@ -2337,6 +2336,12 @@ describe('the vector streams, for PR-1 (handoff A7(r))', () => {
       } finally {
         exportIo.writeSync = system;
       }
+      // A failed nested export must leave a previous export in its parent intact.
+      const previous = join(dir, 'short');
+      const snapshot = () => readdirSync(previous).sort().map((name) => [name, readFileSync(join(previous, name))]);
+      const before = snapshot();
+      expect(() => exportVectors(join(previous, 'nested', 'streams'), streams, CLEAN)).toThrow(/BigInt/);
+      expect(snapshot()).toEqual(before);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -2364,11 +2369,11 @@ describe('the vector streams, for PR-1 (handoff A7(r))', () => {
     const dir = mkdtempSync(join(tmpdir(), 'capture-vectors-'));
     try {
       const out = join(dir, 'streams');
-      const vitest = join(repoRootPath, 'node_modules', '.bin', 'vitest');
+      const vitest = join(repoRootPath, 'node_modules', 'vitest', 'vitest.mjs');
       /** Runs this file, whole or filtered, with CAPTURE_VECTORS_OUT set: '' when it passes, else what it printed. */
       const run = (target: string, filter?: string, env: Record<string, string> = {}): string => {
         try {
-          execFileSync(vitest, ['run', 'tests/capture-structure.test.ts', ...(filter === undefined ? [] : ['-t', filter])], { cwd: repoRootPath, env: { ...process.env, ...env, CAPTURE_VECTORS_OUT: target }, stdio: 'pipe' });
+          execFileSync(process.execPath, [vitest, 'run', 'tests/capture-structure.test.ts', ...(filter === undefined ? [] : ['-t', filter])], { cwd: repoRootPath, env: { ...process.env, ...env, CAPTURE_VECTORS_OUT: target }, stdio: 'pipe' });
           return '';
         } catch (e) {
           const { stdout, stderr } = e as { stdout?: Buffer; stderr?: Buffer };

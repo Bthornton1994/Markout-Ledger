@@ -16,7 +16,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+// These pins compare lines of prose and source. Only the checkout's CRLF separator varies.
+const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const handoff = read('docs/M2_GROK_HANDOFF.md');
 const decision = read('docs/M2_DATA_SOURCE_DECISION.md');
 const contract = read('docs/M2_DATA_CONTRACT.md');
