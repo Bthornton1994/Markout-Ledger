@@ -9,44 +9,28 @@
 //                                                    there out of a plain git add, not out of a commit: git add -f,
 //                                                    git mv, git apply --index, git am or a .gitignore negation stage
 //                                                    one, so the path is refused in any letter case)
-//   a name ending in .normalize-report.json          must be named <captureId>.normalize-report.json for the captureId
-//                                                    it carries and validate against the closed
-//                                                    schemas/normalize-report.v1.schema.json (contract section 5.10);
-//                                                    its bytes must be exactly its canonical serialization (every
-//                                                    object's keys sorted, JSON.stringify with an indent of 2 and one
-//                                                    newline); every number must be a safe integer; its arrays must be
-//                                                    in the contract's order; each fixtureFile must name its own
-//                                                    capture and segment; each rule must carry its own scope and
-//                                                    fields; and its cross-references must agree (reportViolation)
-//   a name ending in .jsonl                          must be one of the two allowed fixture kinds:
+//   a name ending in .normalize-report.json          never allowed. Keep schema, name, canonical serialization
+//                                                    and cross-reference diagnostics for private validation.
+//   a name ending in .jsonl                          must be synthetic_v1:
 //
 //   synthetic_v1              the engine's version-1 synthetic fixture format: the header has only the documented
 //                             version-1 keys, each with its version-1 type, synthetic: true, provenance.source
 //                             "synthetic" and the exact synthetic label; the engine's parser accepts the whole file;
 //                             every trade's aggressor is buy, sell or unknown; and the engine's serializer reproduces the
 //                             file byte for byte, so no line carries a key, value type or byte outside that format.
-//   recorded_v2_publishable   a version-2 recorded fixture whose header matches fixture.v2 $defs/header with
-//                             synthetic: false, whose rights block is redistribution "permitted" with publication
-//                             "sample_permitted" (the schema then requires a non-blank terms URL, check date, checker
-//                             and note), whose every following line matches $defs/event, whose event sizes have
-//                             decimalsOf(header.qtyScale) places ($defs/fixtureLines; a line cannot see the header, so
-//                             $defs/event still accepts either width), and whose eventCount matches.
+//   Recorded v2 files are checked for structural errors, then refused even when valid.
+//   A valid rights block never opts a file into the repository.
 //
 // Every other .jsonl file fails: a raw capture record on any line (or, in a recorded fixture, nested at any depth under
 // any key of the header or an event), invalid JSON, a line that is not a JSON object, a
 // first line that is not a fixture header (unwrapped venue frames, headerless events or objects), a version-1 header
 // that is not synthetic, a version-2 synthetic header (the synthetic generator writes version 1), a recorded fixture
-// without that rights shape, any other schema version, and an empty file. Names are matched in any letter case. A
+// with any rights metadata, any other schema version, and an empty file. Names are matched in any letter case. A
 // covered path that is a symbolic link or a submodule entry fails in both scopes, whatever it points to.
 //
-// The check is structural. It cannot see whether a rights note's attestation exists or clears its scope (the owner
-// verifies that by hand); whether a file declared synthetic is in fact synthetic (recorded observations re-encoded in
-// the version-1 format and labelled synthetic pass kind synthetic_v1); a venue payload pasted into a string value of
-// either fixture kind, or under an undeclared key of a recorded fixture (unless it is a whole raw capture record); a recorded value encoded into a normalize report's
-// constrained values (an integer in any integer field, the number of entries in an array, the choice among the
-// enumerated codes a value may take or between null and a value, bytes hex-encoded into a hash, UUID, commit or
-// version string, whether supersedes is present or empty, and the directory and number of committed reports). Every
-// other tracked text file, and every commit message and header and annotated tag message the history scan and the hook
+// The check is structural. It cannot distinguish genuine synthetic inputs from private
+// observations re-encoded to match synthetic_v1. Review the source of every example.
+// Every other tracked text file, and every commit message and header and annotated tag message the history scan and the hook
 // read, gets only a content check (rawRecordLine): a raw capture record on a line of its own is found under any name,
 // also block-quoted, after a trailer token, with a trailing comma or in a one-line JSON array, but not one spread over
 // several lines, embedded in other text in any other way, encoded, compressed or in a file that is not UTF-8
@@ -83,7 +67,7 @@ const decodeStrict = (bytes: Uint8Array): string => new TextDecoder('utf-8', { f
 export const readRepoFile = (path: string, root: string = repoRootPath): string => decodeStrict(readFileSync(join(root, path)));
 
 export type Verdict =
-  | { ok: true; kind: 'synthetic_v1' | 'recorded_v2_publishable' | 'normalize_report_v1' | 'other_text' | 'not_inspected' }
+  | { ok: true; kind: 'synthetic_v1' | 'normalize_report_v1' | 'other_text' | 'not_inspected' }
   | { ok: false; reason: string };
 /** The verdict type of the .jsonl classifier (kept for its original name). */
 export type JsonlVerdict = Verdict;
@@ -331,10 +315,6 @@ function classifyRecordedV2(header: Record<string, any>, events: Record<string, 
   if (header.synthetic !== false) {
     return fail('a version-2 synthetic fixture is not an allowed format (the synthetic generator writes version 1)');
   }
-  const rights = header.provenance.rights as Record<string, unknown>;
-  if (rights.redistribution !== 'permitted' || rights.publication !== 'sample_permitted') {
-    return fail('a recorded fixture enters the repository only with redistribution "permitted" and publication "sample_permitted"');
-  }
   for (const [i, event] of events.entries()) {
     if (!v2Event(event)) return fail(`event ${i + 1} does not match fixture.v2 $defs/event: ${firstError(v2Event.errors)}`);
   }
@@ -346,7 +326,8 @@ function classifyRecordedV2(header: Record<string, any>, events: Record<string, 
   if (header.eventCount !== events.length) {
     return fail(`the header's eventCount ${String(header.eventCount)} does not match the ${events.length} events present`);
   }
-  return { ok: true, kind: 'recorded_v2_publishable' };
+  // Diagnose malformed private fixtures above. No rights metadata permits a recorded fixture in Git.
+  return fail('recorded fixtures are private even with sample_permitted metadata');
 }
 
 /** A copy of a JSON value with every object's keys in ascending order (report keys are ASCII). */
@@ -633,7 +614,9 @@ export function classifyTrackedFile(path: string, text: string): Verdict {
       if (!verdict.ok) return verdict;
       const name = path.slice(path.lastIndexOf('/') + 1);
       const captureId = (JSON.parse(text) as { captureId: string }).captureId;
-      return name === `${captureId}.normalize-report.json` ? verdict : fail(`a normalize report whose file name is not ${captureId}.normalize-report.json, the name for the capture it carries`);
+      return name === `${captureId}.normalize-report.json`
+        ? fail('a normalize report is private even when structurally valid')
+        : fail(`a normalize report whose file name is not ${captureId}.normalize-report.json, the name for the capture it carries`);
     }
     case 'jsonl':
       return classifyJsonl(text);

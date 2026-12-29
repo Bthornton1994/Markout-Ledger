@@ -75,7 +75,13 @@ requireText('docs/DEPLOYMENT_ROLLBACK.md', read('docs/DEPLOYMENT_ROLLBACK.md'), 
     requireText(path, text, `## ${gate}, `);
   }
   requireText(path, text, 'C2, C3, and C5 remain UNMET.');
-  requireBlankRows(path, text, ['Use (', 'P0 payload', 'Currency', 'Pull request #3', 'Live quick-start', 'Host in', 'Operator resides', '`tradeIdOrdered`', '`per_fill`', '15 s liveness', 'Remaining section 4']);
+  requireText(path, text, 'Publication is excluded.');
+  const uses = ['i', 'ii', 'iii'];
+  for (const use of uses) requireText(path, text, `| Use (${use}) record date, source, outcome | ________ |`);
+  if (requireBlankRows(path, text, ['Use (']) !== uses.length) {
+    problems.push(`${path}: expected exactly three private uses`);
+  }
+  requireBlankRows(path, text, ['P0 payload', 'Currency', 'Pull request #3', 'Live quick-start', 'Host in', 'Operator resides', '`tradeIdOrdered`', '`per_fill`', '15 s liveness', 'Remaining section 4']);
   refuseCleared(path, text);
 }
 
@@ -98,8 +104,8 @@ if (problems.length > 0) {
 
 console.log(`gate-status-check: OK. C2, C3 and C5 are UNMET and every owner field is blank.
 Owner-blocked (post each on pull request #3; see docs/OWNER_GATE_STATUS.md):
-  C2  uses (i) to (iv), each: record date, source (Kraken or counsel acting for the owner), terms and uses addressed, outcome;
-      use (iv) naming at least the P0 statement and the A12 outputs; the P0 payload retention answer;
+  C2  uses (i) to (iii), each with record date, source (Kraken or counsel acting for the owner), terms, use and outcome
+      P0 payload retention answer required. Publication excluded, including samples, hashes and reports.
       dated currency confirmation before the P0 listing and before each capture day.
   C3  live US quick-start page read date; host in a served US state (Y/N); operator resides in one (Y/N);
       read on the day of the P0 listing and before each capture day; no VPN or other workaround.

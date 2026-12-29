@@ -1,10 +1,5 @@
-// A10 (docs/M2_GROK_HANDOFF.md; docs/M2_DATA_CONTRACT.md section 6.5): every tracked .jsonl file must be an allowed
-// fixture, every tracked normalize report must match its closed schema, nothing under captures/ or normalized/ may be
-// tracked, and the rule fails closed on anything it cannot classify, in the tree under test and in every commit of a
-// range. The constructed cases below are illustrative:
-// the venue frames use the public WebSocket API v2 field names with invented values, and a passing recorded-fixture
-// case shows only that the rights block has the required shape. It establishes no permission; the owner verifies the
-// attested clearance by hand before any recorded fixture is committed (decision condition C2).
+// A10 requires synthetic v1 fixtures in Git. Constructed v2 fixtures and reports
+// exercise private format diagnostics and must fail publication even when valid.
 import { execFileSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -198,7 +193,7 @@ describe('A10 file listing (the tree under test)', () => {
     const root = newRepo({ [`evidence/${REPORT_NAME}`]: report(), 'evidence/B.NORMALIZE-REPORT.JSON': report((r) => (r.payload = '{"channel":"book"}')) });
     gitIn(root, 'add', '-A', '-f');
     expect(trackedHygieneFiles(root)).toEqual([`evidence/${REPORT_NAME}`, 'evidence/B.NORMALIZE-REPORT.JSON']);
-    expect(classifyTrackedFile(`evidence/${REPORT_NAME}`, readRepoFile(`evidence/${REPORT_NAME}`, root))).toEqual({ ok: true, kind: 'normalize_report_v1' });
+    expect(classifyTrackedFile(`evidence/${REPORT_NAME}`, readRepoFile(`evidence/${REPORT_NAME}`, root))).toEqual({ ok: false, reason: 'a normalize report is private even when structurally valid' });
     expect(classifyTrackedFile('evidence/B.NORMALIZE-REPORT.JSON', readRepoFile('evidence/B.NORMALIZE-REPORT.JSON', root))).toMatchObject({ ok: false, reason: expect.stringMatching(/must NOT have additional properties/) });
   });
 
@@ -504,7 +499,7 @@ describe('A10 file listing (the tree under test)', () => {
     }
     // Built as text: 100000 nested arrays, which JSON.parse reads but a recursive walk (or JSON.stringify) cannot.
     const deep = (inner: string): string => recordedFixture(publishable, (h) => (h.extra = 'DEEP')).replace('"DEEP"', `${'['.repeat(100_000)}${inner}${']'.repeat(100_000)}`);
-    expect(classifyJsonl(deep('"x"'))).toEqual({ ok: true, kind: 'recorded_v2_publishable' });
+    expect(classifyJsonl(deep('"x"'))).toEqual({ ok: false, reason: 'recorded fixtures are private even with sample_permitted metadata' });
     expect(classifyJsonl(deep(JSON.stringify(captureExamples.message_trade)))).toEqual({
       ok: false,
       reason: 'non-blank line 1 carries a raw capture record nested under one of its keys',
@@ -733,15 +728,29 @@ describe('A10 history (every commit of a range, contract section 6.5)', () => {
     expect(historyViolations(root, [`${base}..HEAD`]).violations).toEqual([{ commit: added, path: 'captures/c-0.jsonl.gz', reason: expect.stringMatching(/under a captures\/ or normalized\/ directory/) }]);
   });
 
-  it('finds a normalize report that carried a value outside the closed schema in an earlier commit of the range', () => {
+  it('refuses a structurally valid recorded sample in the tree and in history', () => {
+    const root = newRepo({ 'README.md': 'x' });
+    const base = commitAll(root, 'base');
+    const path = 'sample.jsonl';
+    writeFileSync(join(root, path), recordedFixture(publishable));
+    const commit = commitAll(root, 'constructed sample with permissive metadata');
+    const reason = expect.stringMatching(/recorded fixtures are private/);
+    expect(classifyRepoPath(path, root)).toEqual({ ok: false, reason });
+    expect(historyViolations(root, [base + '..HEAD']).violations).toEqual([{ commit, path, reason }]);
+  });
+
+  it('rejects both a malformed report and its valid replacement in history', () => {
     const root = newRepo({ 'README.md': 'x' });
     const base = commitAll(root, 'base');
     writeFileSync(join(root, REPORT_NAME), report((r) => (r.dropped.depthWhileUnsynced.values = ['62710.4'])));
     const leaked = commitAll(root, 'report with values');
     writeFileSync(join(root, REPORT_NAME), report());
-    commitAll(root, 'report fixed');
+    const valid = commitAll(root, 'report shape fixed');
     const scan = historyViolations(root, [`${base}..HEAD`]);
-    expect(scan.violations).toEqual([{ commit: leaked, path: REPORT_NAME, reason: expect.stringMatching(/additional properties/) }]);
+    expect(scan.violations).toEqual([
+      { commit: leaked, path: REPORT_NAME, reason: expect.stringMatching(/additional properties/) },
+      { commit: valid, path: REPORT_NAME, reason: expect.stringMatching(/report is private/) },
+    ]);
   });
 
   it('scans exactly the commits the range names: an earlier deleted file is outside base..head, inside a full scan of head', () => {
@@ -765,11 +774,11 @@ describe('A10 history (every commit of a range, contract section 6.5)', () => {
 
   it('checks each distinct (content, path) pair: a later bad version of a path, and identical bytes under a new path', () => {
     const root = newRepo({ [REPORT_NAME]: report() });
-    const base = commitAll(root, 'a clean report in the base');
+    const base = commitAll(root, 'a private report in the base');
     writeFileSync(join(root, REPORT_NAME), report((r) => (r.dropped.depthWhileUnsynced.values = ['62710.4'])));
     const leaked = commitAll(root, 'a later version with values');
     writeFileSync(join(root, REPORT_NAME), report());
-    commitAll(root, 'back to clean');
+    const valid = commitAll(root, 'back to valid report shape');
     writeFileSync(join(root, 'f.jsonl'), synthetic);
     commitAll(root, 'an allowed fixture');
     mkdirSync(join(root, 'captures'));
@@ -778,6 +787,7 @@ describe('A10 history (every commit of a range, contract section 6.5)', () => {
     const forced = commitAll(root, 'the same bytes under captures/');
     expect(historyViolations(root, [`${base}..HEAD`]).violations).toEqual([
       { commit: leaked, path: REPORT_NAME, reason: expect.stringMatching(/additional properties/) },
+      { commit: valid, path: REPORT_NAME, reason: expect.stringMatching(/report is private/) },
       { commit: forced, path: 'captures/f.jsonl', reason: expect.stringMatching(/under a captures\/ or normalized\/ directory/) },
     ]);
   });
@@ -1300,34 +1310,56 @@ describe('A10 classifier', () => {
     expect(classifyNormalizeReport(canonicalReport(r))).toEqual({ ok: true, kind: 'normalize_report_v1' });
   });
 
-  it('requires a tracked report to be named for the capture it carries', () => {
+  it('refuses a well-formed private report and still diagnoses mismatched capture names', () => {
     const text = report();
-    expect(classifyTrackedFile(`evidence/${REPORT_NAME}`, text)).toEqual({ ok: true, kind: 'normalize_report_v1' });
+    expect(classifyTrackedFile(`evidence/${REPORT_NAME}`, text)).toEqual({ ok: false, reason: 'a normalize report is private even when structurally valid' });
     for (const name of ['evidence/a.normalize-report.json', 'trade 81234567 buy 0.0012 @ 62710.5.normalize-report.json', `x/${REPORT_NAME.toUpperCase()}`, '00000000-0000-4000-8000-000000000000.normalize-report.json']) {
       expect(classifyTrackedFile(name, text)).toMatchObject({ ok: false, reason: expect.stringMatching(/file name is not 123e4567-e89b-42d3-a456-426614174000\.normalize-report\.json/) });
     }
   });
 
-  it('accepts the shape of a recorded fixture whose rights block is permitted + sample_permitted (constructed; establishes no permission)', () => {
-    expect(classifyJsonl(recordedFixture(publishable))).toEqual({ ok: true, kind: 'recorded_v2_publishable' });
+  it('rejects even a well-formed fixture marked permitted + sample_permitted from Git', () => {
+    expect(classifyJsonl(recordedFixture(publishable))).toEqual({ ok: false, reason: 'recorded fixtures are private even with sample_permitted metadata' });
   });
 
-  it.each([
+  const recordedScales = [
     ['header_recorded_qty6', 'event_book_qty6', 'event_trade_qty6', '0.00000001'],
     ['header_recorded_qty8', 'event_book', 'event_trade', '0.000001'],
-  ] as const)('allows extension fields only outside the quantity fields owned by each line of %s', (h, b, t, wrong) => {
+  ] as const;
+
+  it.each(recordedScales)('diagnoses structural errors before refusing hash-only fixtures for %s', (h, b, t, wrong) => {
+    for (const redistribution of ['unclear', 'prohibited']) {
+      const header = structuredClone(fixtureExamples[h]!);
+      header.eventCount = 2;
+      Object.assign(header.provenance.rights, { redistribution, publication: 'hash_only' });
+      const book = fixtureExamples[b]!;
+      const trade = fixtureExamples[t]!;
+      const check = (first: Json, last: Json, reason: RegExp) => {
+        expect(classifyJsonl(jsonl([first, book, last])), redistribution).toMatchObject({
+          ok: false, reason: expect.stringMatching(reason),
+        });
+      };
+      check(header, trade, /recorded fixtures are private/);
+      check(header, { ...trade, size: null }, /event 2 does not match/);
+      check(header, { ...trade, size: wrong }, /decimalsOf\(qtyScale\)/);
+      check(header, { ...trade, extra: captureExamples.message_trade }, /line 3 carries a raw capture record nested/);
+      check({ ...header, eventCount: 3 }, trade, /eventCount 3 does not match the 2 events/);
+    }
+  });
+
+  it.each(recordedScales)('allows extension fields only outside the quantity fields owned by each line of %s', (h, b, t, wrong) => {
     const header = structuredClone(fixtureExamples[h]!);
     publishable(header.provenance.rights);
     header.eventCount = 2;
     const lines = [header, fixtureExamples[b]!, fixtureExamples[t]!];
-    const accepted = { ok: true, kind: 'recorded_v2_publishable' };
-    expect(classifyJsonl(jsonl(lines))).toEqual(accepted);
+    const privateFixture = { ok: false, reason: 'recorded fixtures are private even with sample_permitted metadata' };
+    expect(classifyJsonl(jsonl(lines))).toEqual(privateFixture);
 
     for (const [i, keys] of [[0, ['size', 'bids', 'asks']], [1, ['size', 'lotSize']], [2, ['lotSize', 'bids', 'asks']]] as const) {
       for (const key of keys) {
         const copy = structuredClone(lines);
         copy[i]![key] = key === 'size' ? 42 : 'metadata';
-        expect(classifyJsonl(jsonl(copy)), `${copy[i]!.type}.${key}`).toEqual(accepted);
+        expect(classifyJsonl(jsonl(copy)), `${copy[i]!.type}.${key}`).toEqual(privateFixture);
       }
     }
 
@@ -1336,7 +1368,9 @@ describe('A10 classifier', () => {
       if (field === 'lotSize') copy[0]!.lotSize = wrong;
       else if (field === 'size') copy[2]!.size = wrong;
       else copy[1]![field][0].size = wrong;
-      expect(classifyJsonl(jsonl(copy)), field).toMatchObject({ ok: false });
+      expect(classifyJsonl(jsonl(copy)), field).toMatchObject({
+        ok: false, reason: expect.stringMatching(field === 'lotSize' ? /lotSize/ : /decimalsOf/),
+      });
     }
   });
 
@@ -1357,18 +1391,21 @@ describe('A10 classifier', () => {
       publishable(header.provenance.rights);
       return jsonl([header, ...events]);
     };
-    expect(classifyJsonl(atScale('header_recorded_qty8', 8))).toEqual({ ok: true, kind: 'recorded_v2_publishable' });
-    expect(classifyJsonl(atScale('header_recorded_qty6', 6))).toEqual({ ok: true, kind: 'recorded_v2_publishable' });
+    expect(classifyJsonl(atScale('header_recorded_qty8', 8))).toEqual({ ok: false, reason: 'recorded fixtures are private even with sample_permitted metadata' });
+    expect(classifyJsonl(atScale('header_recorded_qty6', 6))).toEqual({ ok: false, reason: 'recorded fixtures are private even with sample_permitted metadata' });
     expect(classifyJsonl(atScale('header_recorded_qty8', 6))).toMatchObject({ ok: false, reason: expect.stringMatching(/decimalsOf\(qtyScale\)/) });
     expect(classifyJsonl(atScale('header_recorded_qty6', 8))).toMatchObject({ ok: false, reason: expect.stringMatching(/decimalsOf\(qtyScale\)/) });
   });
 
-  it('refuses as publishable a recorded fixture whose rights block lacks termsUrl, termsCheckedOn or checkedBy, or a permitted one without its note', () => {
-    for (const key of ['termsUrl', 'termsCheckedOn', 'checkedBy', 'note']) {
+  it.each(['termsUrl', 'termsCheckedOn', 'checkedBy', 'note'])(
+    'diagnoses missing rights.%s in the header before the privacy refusal',
+    (key) => {
       const verdict = classifyJsonl(recordedFixture((r) => { publishable(r); delete r[key]; }));
-      expect(verdict, key).toMatchObject({ ok: false });
-    }
-  });
+      expect(verdict).toMatchObject({
+        ok: false, reason: expect.stringContaining(`$defs/header: /provenance/rights must have required property '${key}'`),
+      });
+    },
+  );
 
   it('refuses a raw capture record nested at any depth in a recorded fixture, and keeps other undeclared keys open', () => {
     const rawRecord = captureExamples.message_trade as Json;
@@ -1387,8 +1424,8 @@ describe('A10 classifier', () => {
     expect(classifyJsonl(withEvent(1, (e) => (e.extra = rawRecord)))).toEqual(nested(3));
     expect(classifyJsonl(withEvent(0, (e) => (e.bids[0].extra = rawRecord)))).toEqual(nested(2));
     // Other undeclared keys stay open (forward compatibility), and an unwrapped venue frame under one is the disclosed class.
-    expect(classifyJsonl(recordedFixture(publishable, (h) => (h.extra = { note: 'a forward-compatible field' })))).toEqual({ ok: true, kind: 'recorded_v2_publishable' });
-    expect(classifyJsonl(recordedFixture(publishable, (h) => (h.extra = venueFrames.trade)))).toEqual({ ok: true, kind: 'recorded_v2_publishable' });
+    expect(classifyJsonl(recordedFixture(publishable, (h) => (h.extra = { note: 'a forward-compatible field' })))).toEqual({ ok: false, reason: 'recorded fixtures are private even with sample_permitted metadata' });
+    expect(classifyJsonl(recordedFixture(publishable, (h) => (h.extra = venueFrames.trade)))).toEqual({ ok: false, reason: 'recorded fixtures are private even with sample_permitted metadata' });
   });
 
   const rejects: [string, string, RegExp][] = [
@@ -1410,9 +1447,9 @@ describe('A10 classifier', () => {
     ['raw capture records', jsonl([captureExamples.manifest_start, captureExamples.message_book_update]), /line 1 is a raw capture record/],
     ['a raw capture record appended to a synthetic fixture', withLines([...syntheticLines, JSON.stringify(captureExamples.message_trade)]), /is a raw capture record/],
     ['a line carrying both receive clocks under an unknown type', withLines([...syntheticLines.slice(0, 2), JSON.stringify({ type: 'frame', recvWallMs: 1, recvMonoNs: '1' })]), /line 3 is a raw capture record/],
-    // Recorded fixtures without the required rights shape.
-    ['a recorded fixture whose rights are unclear and hash-only (the only admissible block today)', recordedFixture(() => {}), /only with redistribution "permitted" and publication "sample_permitted"/],
-    ['a recorded fixture with redistribution permitted but publication hash-only', recordedFixture((r) => (r.redistribution = 'permitted')), /only with redistribution "permitted"/],
+    // Private recorded fixtures and malformed rights blocks.
+    ['a recorded fixture whose rights are unclear and hash-only', recordedFixture(() => {}), /recorded fixtures are private/],
+    ['a recorded fixture with redistribution permitted but publication hash-only', recordedFixture((r) => (r.redistribution = 'permitted')), /recorded fixtures are private/],
     ['a recorded fixture without a rights block', recordedFixture((r) => r, (h) => delete h.provenance.rights), /\$defs\/header: \/provenance must have required property 'rights'/],
     ['a recorded fixture whose permitted note is only a zero-width space', recordedFixture((r) => { publishable(r); r.note = '\u200b'; }), /\/provenance\/rights\/note must match pattern/],
     ['a recorded fixture whose event count does not match', recordedFixture(publishable, (h) => (h.eventCount = 3)), /eventCount 3 does not match the 2 events/],

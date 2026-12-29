@@ -16,40 +16,53 @@ Context only: this file was written against `main` at `c408f79f9ed154191b065d1da
 
 Where the owner posts: a nonprivileged attestation on pull request #3 (`https://github.com/Bthornton1994/Markout-Ledger/pull/3`). The owner keeps the underlying record (Kraken's written reply, or counsel's opinion) and does not post it. Nothing privileged is posted, subject to counsel's advice about what may be disclosed. Filling a blank in this file is a later owner change; the committed copy keeps every blank.
 
+## Personal use on one owner-operated account
+
+Synthetic development, fault testing and replay can proceed offline. Do not connect to a venue to complete this checklist. It records prerequisites for later owner actions.
+
+| Before | Owner checks | What may go on pull request #3 |
+| --- | --- | --- |
+| P0 reference listing | C2 for three private uses and the separate retention answer, plus same-day C3 | Dated nonprivileged outcomes and eligibility yes/no only |
+| Precision decision | Owner completes P0 privately | Completion date and PR-0 or substitute choice only |
+| Any market capture | Cleared implementation and dependent changes, P0, C1 and C4, current C2 and C3, plus C5 | Gate decisions only. Keep A12 evidence private |
+| Trading on the account | Separate approval, account permissions, tested risk limits, emergency stop and recovery | None of these data gates authorizes orders |
+
+Keep actual locations, account identifiers, private advice and venue-derived data off GitHub. If permission, eligibility or a required answer is uncertain, stop at that step. Sharing, selling or managing money for anyone else requires a new decision.
+
 ## C2, rights and terms (UNMET)
 
-C2 is UNMET until every one of the four uses below is cleared separately under route (a) or route (b) and the owner's nonprivileged attestation covering each is posted on pull request #3.
+C2 is UNMET until every one of the three private uses below is cleared separately under route (a) or route (b) and the owner's nonprivileged attestation covering each is posted on pull request #3.
 
-The four uses (decision section 1, C2):
+The three private uses (decision section 1, C2)
 
 - (i) automated first-party access to the public WebSocket API v2 and to the public REST endpoints the capture and P0 use (`AssetPairs`, `Time`);
 - (ii) private retention of the raw captures on the owner's host;
-- (iii) the research use of this project;
-- (iv) publication, in this public repository and its pull requests, of outputs derived from captured data other than the recorded data itself; for C2 the clearance must name at least the outputs P0 and A12 publish (the P0 derived statement, the raw files' and the fixture's hashes, the normalize report and the values A12 reports). Every other derived output, later evaluation reports and grids included, waits for a further attested clearance naming it.
+- (iii) private research, normalization, replay and evaluation by the owner for their own account.
+
+Publication is excluded. No fourth permission is required or accepted. Keep venue values, hashes, reports and results private.
 
 The two routes are defined in decision section 1, C2, and only as written there. In short, route (a) is Kraken's written permission for the use, or Kraken's written clarification concluding that it is permitted, and route (b) is a lawyer's written opinion on the terms under the full test that section 1, C2 states, with that section's limits on what a lawyer can clear. Neither is restated here as a substitute for that text.
 
 Evidence the owner supplies for C2, on pull request #3:
 
-1. For each of uses (i) to (iv): the record's date; its source (Kraken, or counsel acting for the owner); the terms and uses it addresses; and its outcome for that use. A record that is silent on a use, or concludes against it, does not clear it.
+1. For each of uses (i) to (iii): the record's date; its source (Kraken, or counsel acting for the owner); the terms and uses it addresses; and its outcome for that use. A record that is silent on a use, or concludes against it, does not clear it.
 2. The P0 payload retention answer: whether retaining the P0 listing's venue payload on the owner's host is covered by a clearance. Use (ii) names only the raw captures. For the P0 listing this answer is part of C2, and the P0 listing does not run until it is posted.
 3. Currency: before the P0 listing, and again before each capture day, a dated confirmation that the terms and uses the attested clearance relied on are unchanged as read that day. A changed term leaves C2 UNMET for the affected use until it is cleared again and attested.
 
-Model training on any capture, and publishing recorded data itself, are further uses. Each stays excluded unless it is itself cleared, expressly and by name, under the same routes and test.
+Model training on captures, redistribution and publication of recorded or derived data are excluded.
 
 | C2 field | Owner fills |
 | --- | --- |
 | Use (i) record date, source, outcome | ________ |
 | Use (ii) record date, source, outcome | ________ |
 | Use (iii) record date, source, outcome | ________ |
-| Use (iv) record date, source, outcome, outputs named | ________ |
 | P0 payload retention answer | ________ |
 | Currency confirmation date before the P0 listing | ________ |
 | Pull request #3 attestation comment | ________ |
 
 ## C3, jurisdiction (UNMET)
 
-C3 is UNMET until the owner confirms in writing on pull request #3, from the live page and with the date of that reading, that the host that runs the P0 listing and every capture is located in, and the person who operates it resides in, a US state Kraken serves for spot. The page is `https://support.kraken.com/articles/quick-start-for-clients-in-the-united-states`.
+C3 is UNMET until the owner confirms in writing on pull request #3, from the live page and with the date of that reading, that the host that runs the P0 listing and every capture is located in, and the person who operates it resides in, a US state Kraken serves for spot. Only two dated yes answers pass. Keep the actual location, identity and account information private. The page is `https://support.kraken.com/articles/quick-start-for-clients-in-the-united-states`.
 
 Evidence the owner supplies for C3, on pull request #3:
 
@@ -58,7 +71,7 @@ Evidence the owner supplies for C3, on pull request #3:
 3. Operator resides in a served US state: yes or no.
 4. For the P0 listing, a reading made on the day of the listing. For each capture day, a re-confirmation from that day's reading, before that day's capture.
 
-The state need not be named publicly and may stay private. No geographic workaround of any kind: no VPN, proxy, remote host, or third party in another jurisdiction.
+Never post a location. No geographic workaround of any kind: no VPN, proxy, remote host, or third party in another jurisdiction.
 
 | C3 field | Owner fills |
 | --- | --- |

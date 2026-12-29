@@ -10,7 +10,7 @@ This checklist was prepared offline. It runs nothing, contacts nothing, and fill
 
 | Precondition | Owner fills |
 | --- | --- |
-| C2 attestation on pull request #3, all four uses | ________ |
+| C2 attestation on pull request #3, all three private uses | ________ |
 | C2 P0 payload retention answer on pull request #3 | ________ |
 | C2 currency confirmation date before the listing | ________ |
 | C3 live-page reading date (the day of the listing) | ________ |
@@ -24,14 +24,14 @@ If any row above is blank, stop. Do not run P0.
 2. Take one public instrument snapshot, either `{"method":"subscribe","params":{"channel":"instrument","snapshot":true}}` on `wss://ws.kraken.com/v2`, or `GET https://api.kraken.com/0/public/AssetPairs`. Reference data only; no market data is captured.
 3. From that snapshot, list every pair with `qty_precision <= 6` and `price_precision <= 6` (REST: `lot_decimals <= 6` and `pair_decimals <= 6`), with `status`. Record `BTC/USD`'s values.
 4. Keep the venue payload only as the P0 payload retention answer allows. Never commit it, never paste it into a pull request, an issue or a chat, and never hand it to the implementer or an agent.
-5. Post on pull request #3 only the owner's own derived statement: pair names as the endpoint used gives them, precisions, increments, status, and the date. This is a C2 use (iv) output, posted only as far as its attested clearance covers it. Add the choice between PR-0 and a substitute pair.
+5. Keep the instrument list, precision, increments, status and all hashes private. Post only a dated completion and the PR-0 or substitute decision on pull request #3. If a symbol change is needed, propose it separately under step 3a using a public specification independent of the private listing. If that is impossible, stop.
 6. If the owner substitutes a pair, PR-0 is skipped, and the symbol changes in the handoff and contract section 8 through a documents change under handoff Gate and sequence step 3a with its own exact-SHA QA. The capture-day fee re-read of C4 then follows the substitute.
 
 | P0 record | Owner fills |
 | --- | --- |
 | Listing date | ________ |
 | Endpoint used (WebSocket or REST) | ________ |
-| Pull request #3 derived-statement comment | ________ |
+| Pull request #3 completion and decision comment | ________ |
 | Choice: PR-0 or substitute pair | ________ |
 
 ## C5 and capture
