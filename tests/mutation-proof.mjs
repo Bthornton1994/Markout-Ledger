@@ -135,7 +135,7 @@ const MUTANTS = [
     from: '/^(100644|100755|120000)$/', to: '/^(100644|120000)$/' },
 
   { id: 'CONTROL', guard: 'a comment-only change fails nothing', file: REF, suite: REF_SUITE, control: true,
-    from: '/** Records that belong to no socket and may appear anywhere before the capture ends. */', to: '/** Records that belong to no socket and may appear anywhere before the capture ends (control). */' },
+    from: 'const FREE = new Set(', to: '/* control */ const FREE = new Set(' },
 ];
 
 const only = process.argv[2];
@@ -165,6 +165,8 @@ process.on('uncaughtException', (error) => {
   process.exit(1);
 });
 
+// Launch the pinned local CLI directly. On Windows npx is a command script.
+const vitest = join('node_modules', 'vitest', 'vitest.mjs');
 const scratch = mkdtempSync(join(tmpdir(), 'markout-mutation-'));
 let reports = 0;
 
@@ -172,7 +174,7 @@ let reports = 0;
 function failingTests(suite) {
   return new Promise((done) => {
     const report = join(scratch, `report-${reports++}.json`);
-    const child = spawn('npx', ['vitest', 'run', suite, '--reporter=json', `--outputFile=${report}`], { stdio: 'ignore', env: process.env });
+    const child = spawn(process.execPath, [vitest, 'run', suite, '--reporter=json', `--outputFile=${report}`], { stdio: 'ignore', env: process.env });
     child.on('close', () => {
       try {
         const parsed = JSON.parse(readFileSync(report, 'utf8'));

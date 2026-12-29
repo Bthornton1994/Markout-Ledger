@@ -1593,6 +1593,158 @@ describe('settlements that end the capture, acknowledgements, request identity a
     }
   });
 
+  describe('failed subscription settlement at a deadline (sections 5.9 and 8.1)', () => {
+    // Tape advances another 10 ms for the frame. Its clock, not the later close's clock, decides the tie.
+    function frameAt(t: Tape, start: number, elapsedMs: number): void {
+      const since = BigInt(t.records.at(-1)!.recvMonoNs) - BigInt(t.records[start]!.recvMonoNs);
+      t.advance(elapsedMs - Number(since / 1_000_000n) - 10);
+    }
+
+    function check(t: Tape) {
+      const records = t.end();
+      schemaValid(records);
+      return analyzeCapture(records, BTC);
+    }
+
+    function initial(elapsedMs: number, frame = true, wallStep = 0): Tape {
+      const t = new Tape();
+      t.open();
+      const book = t.sub('book');
+      const start = t.records.length - 1;
+      const trade = t.sub('trade');
+      const inst = t.sub('instrument');
+      t.ack(trade, 'trade');
+      t.ack(inst, 'instrument');
+      t.instrument();
+      frameAt(t, start, elapsedMs);
+      if (frame) t.stepWall(wallStep).ack(book, 'book', { success: false });
+      return t;
+    }
+
+    it.each([[10_000, false], [10_000, true], [10_001, true]] as const)(
+      'keeps the next socket after acknowledgement timeout at %i ms (frame first: %s)', (ms, frame) => {
+        const t = initial(ms, frame);
+        t.close('subscribe_ack_timeout');
+        const healthy = t.subscribedSocket();
+        t.close('capture_end');
+        const r = check(t);
+        expect(r.refused).toBeNull();
+        expect(r.sockets[0]).toMatchObject({ refused: 'settled by subscribe_ack_timeout', window: null });
+        expect(inWindow(r, healthy.update)).toBe(true);
+        expect(r.fixtureEligible).toBe(true);
+      },
+    );
+
+    it('rejects a premature timer, wrong tie winner or rejection that should have timed out', () => {
+      const early = initial(9_999);
+      early.error('subscribe_rejected');
+      early.close('subscribe_rejected');
+      expect(check(early).refused).toBeNull();
+      for (const [ms, detail] of [[9_999, 'subscribe_ack_timeout'], [10_000, 'snapshot_timeout'], [10_000, 'subscribe_rejected']] as const) {
+        const t = initial(ms);
+        const at = t.records.length;
+        if (detail === 'subscribe_rejected') t.error(detail);
+        t.close(detail);
+        expect(check(t).refused, detail).toMatchObject({ rule: 'R10', at });
+      }
+    });
+
+    it.each(['book', 'instrument'] as const)('honours an earlier %s snapshot deadline on a failed answer', (missing) => {
+      const t = new Tape();
+      t.open();
+      const book = t.sub('book');
+      const trade = t.sub('trade');
+      const inst = t.sub('instrument');
+      const start = t.records.length - (missing === 'book' ? 3 : 1);
+      t.ack(book, 'book');
+      t.ack(inst, 'instrument');
+      const detail = missing === 'book' ? 'snapshot_timeout' : 'instrument_snapshot_timeout';
+      if (missing === 'book') {
+        t.instrument();
+        frameAt(t, start, 10_000);
+        t.ack(trade, 'trade', { success: false });
+      } else {
+        t.ack(trade, 'trade');
+        t.book('snapshot');
+        t.unsub();
+        const resub = t.sub('book');
+        frameAt(t, start, 10_000);
+        t.ack(resub, 'book', { success: false });
+      }
+      t.close(detail);
+      t.subscribedSocket();
+      t.close('capture_end');
+      const r = check(t);
+      expect(r.refused).toBeNull();
+      expect(r.sockets[0]).toMatchObject({ refused: `settled by ${detail}`, window: null });
+      expect(r.fixtureEligible).toBe(true);
+    });
+
+    it('settles a stalled resync before the later liveness deadline even when both are due', () => {
+      for (const detail of ['resync_failed', 'liveness_timeout']) {
+        const t = new Tape();
+        t.subscribedSocket();
+        t.unsub();
+        const id = t.sub('book');
+        t.advance(15_000);
+        t.ack(id, 'book', { success: false });
+        const at = t.close(detail);
+        t.subscribedSocket();
+        t.close('capture_end');
+        const r = check(t);
+        if (detail === 'resync_failed') expect(r.refused).toBeNull();
+        else expect(r.refused).toMatchObject({ rule: 'R10', at });
+      }
+    });
+
+    it('uses the previous frame for liveness after a snapshot has completed a resync', () => {
+      const t = new Tape();
+      t.subscribedSocket();
+      const id = t.unsub();
+      t.sub('book');
+      const snapshot = t.book('snapshot');
+      frameAt(t, snapshot, 15_000);
+      t.push('message', { stream: 'method:unsubscribe', payload: JSON.stringify({ method: 'unsubscribe', req_id: id, success: false }) });
+      t.close('liveness_timeout');
+      t.subscribedSocket();
+      t.close('capture_end');
+      const r = check(t);
+      expect(r.refused).toBeNull();
+      expect(r.sockets.map(s => s.detail)).toEqual(['liveness_timeout', 'capture_end']);
+    });
+
+    it('accepts a planned end on either failure and still enforces the end of the capture', () => {
+      const t = initial(10_000);
+      t.close('capture_end');
+      expect(check(t)).toMatchObject({ refused: null, fixtureEligible: false });
+      for (const reopen of [false, true]) {
+        const r = new Tape();
+        r.subscribedSocket();
+        r.unsub();
+        r.ack(r.sub('book'), 'book', { success: false });
+        r.close('capture_end');
+        const at = reopen ? r.open() : -1;
+        const report = check(r);
+        if (reopen) expect(report.refused).toMatchObject({ rule: 'R10', at });
+        else expect(report).toMatchObject({ refused: null, fixtureEligible: true });
+      }
+    });
+
+    it('allows no gap before settlement, unrelated close or early liveness timeout', () => {
+      for (const kind of ['note', 'probe', 'rotation', 'operator_stop', 'remote_close:1000', 'liveness_timeout']) {
+        const t = initial(500, true, kind === 'note' ? 11 : 0);
+        const at = t.records.length;
+        if (kind === 'note') t.push('note', examples.note);
+        else if (kind === 'probe') t.probe();
+        else if (kind === 'rotation') t.rotate();
+        else t.close(kind);
+        t.error('subscribe_rejected');
+        t.close('subscribe_rejected');
+        expect(check(t).refused, kind).toMatchObject({ rule: 'R10', at });
+      }
+    });
+  });
+
   it('settles an initial subscription answered success false immediately as subscribe_rejected, and accepts no later record', () => {
     for (const rejected of ['book', 'trade', 'instrument'] as Channel[]) {
       const late = new Tape();

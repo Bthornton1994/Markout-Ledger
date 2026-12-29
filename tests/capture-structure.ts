@@ -121,7 +121,7 @@ const GATE_TIMEOUTS = new Set(['subscribe_ack_timeout', 'snapshot_timeout', 'ins
 /** Settlements after which the capture ends: only file_end and manifest_end may follow. */
 const ENDS = new Set(['capture_end', 'operator_stop', 'subscribe_rejected', 'resync_budget_exhausted', 'reconnect_budget_exhausted']);
 const REQUESTS = new Set(['subscribe', 'unsubscribe', 'ping']);
-/** Records that belong to no socket and may appear anywhere before the capture ends. */
+/** Socket-neutral records. They cannot interrupt a required settlement or follow the end. */
 const FREE = new Set(['probe', 'note', 'file_start', 'file_end']);
 
 /** A JSON number lexeme as a canonical plain decimal ("1e-08" and "0.000000010" both give "0.00000001"). */
@@ -198,13 +198,46 @@ const ANSWER: Record<string, string> = { subscribe: 'subscribe', unsubscribe: 'u
 
 interface OpenSocket {
   open: number;
-  /** req_id -> the request's kind, and whether a response has answered it. */
-  requests: Map<number, { kind: string; answered: boolean }>;
+  lastFrame: number; // ws_open until the first message, then the last frame of any kind
+  bookSeen: boolean;
+  resyncAt: number | null; // outstanding unsubscribe until the next book snapshot
+  requests: Map<number, { kind: string; at: number; answered: boolean }>;
   initial: Map<string, number>; // the socket's first subscribe of each channel -> its req_id
   acked: Map<string, number>; // channel -> stream index of the success acknowledgement of its initial subscribe
   instrumentAt: number | null;
   instrumentSeen: boolean;
   refused: string | null;
+}
+
+/**
+ * Only a matched failure imposes this next-record constraint. Reconstruct the socket deadlines
+ * still armed just before the frame, using its receive clock even if the close is written later.
+ * Visit timers in section 8.1 tie order, keeping the earliest deadline and the first on equality.
+ */
+function failedSettlement(records: RawRecord[], sock: OpenSocket, previousFrame: number, at: number, initial: boolean) {
+  const now = BigInt(records[at]!.recvMonoNs);
+  let earliest = now + 1n;
+  let timeout: string | undefined;
+  function consider(start: number, detail: string, duration = 10_000_000_000n): void {
+    const due = BigInt(records[start]!.recvMonoNs) + duration;
+    if (due < earliest) {
+      earliest = due;
+      timeout = detail;
+    }
+  }
+
+  if (sock.resyncAt !== null) consider(sock.resyncAt, 'resync_failed');
+  for (const [channel, id] of sock.initial) {
+    if (!sock.acked.has(channel)) consider(sock.requests.get(id)!.at, 'subscribe_ack_timeout');
+  }
+  const book = sock.initial.get('book');
+  if (book !== undefined && !sock.bookSeen) consider(sock.requests.get(book)!.at, 'snapshot_timeout');
+  const instrument = sock.initial.get('instrument');
+  if (instrument !== undefined && !sock.instrumentSeen) consider(sock.requests.get(instrument)!.at, 'instrument_snapshot_timeout');
+  consider(previousFrame, 'liveness_timeout', 15_000_000_000n);
+
+  if (timeout !== undefined) return { at, type: 'ws_close', detail: timeout };
+  return initial ? { at, type: 'ws_error', detail: 'subscribe_rejected' } : { at, type: 'ws_close', detail: 'resync_failed' };
 }
 
 export function analyzeCapture(records: RawRecord[], instrument: SelectedInstrument): CaptureReport {
@@ -220,7 +253,7 @@ export function analyzeCapture(records: RawRecord[], instrument: SelectedInstrum
   };
   let sock: OpenSocket | null = null;
   let pending: { first: number; expect: string; detail: string } | null = null;
-  /** A matched subscribe or unsubscribe answered success:false must be followed directly by its settlement (section 8.1). */
+  /** Next record after a matched failure, unless the planned end won (section 8.1). */
   let demand: { at: number; type: string; detail: string } | null = null;
   let ended = false;
   let lastReqId = -Infinity;
@@ -258,7 +291,11 @@ export function analyzeCapture(records: RawRecord[], instrument: SelectedInstrum
     if (prev === 'file_end' && r.type !== 'file_start' && r.type !== 'manifest_end') return refuse('R1b', i, `a ${r.type} record after a file_end, outside every file hash`);
     if (r.type === 'file_start' && prev !== 'file_end') return refuse('R1b', i, 'a file_start that does not follow a file_end');
     if (demand) {
-      if (!(r.type === demand.type && r.detail === demand.detail)) return refuse('R10', i, `the failed subscription response at record ${demand.at} is not followed directly by ${demand.type} ${demand.detail}`);
+      // The planned duration is not in the raw manifest. Its terminal record is authoritative.
+      const plannedEnd = r.type === 'ws_close' && r.detail === 'capture_end';
+      if (!plannedEnd && !(r.type === demand.type && r.detail === demand.detail)) {
+        return refuse('R10', i, `the failed subscription response at record ${demand.at} is not followed directly by ${demand.type} ${demand.detail} or ws_close capture_end`);
+      }
       demand = null;
     }
     if (pending) {
@@ -293,7 +330,8 @@ export function analyzeCapture(records: RawRecord[], instrument: SelectedInstrum
       }
       if (request.reqId <= lastReqId) return refuse('R10', i, 'a request whose req_id does not exceed every earlier req_id of the capture');
       lastReqId = request.reqId;
-      sock.requests.set(request.reqId, { kind: request.kind, answered: false });
+      sock.requests.set(request.reqId, { kind: request.kind, at: i, answered: false });
+      if (request.kind === 'unsubscribe:book') sock.resyncAt = i;
       const channel = request.kind.split(':')[1];
       if (request.kind.startsWith('subscribe:') && channel && !sock.initial.has(channel)) sock.initial.set(channel, request.reqId);
       continue;
@@ -302,6 +340,8 @@ export function analyzeCapture(records: RawRecord[], instrument: SelectedInstrum
       if (!sock) return refuse('R10', i, 'a message record outside an open socket');
       // Frames are dispatched on their own content (section 8.2: channel first, then method), never on the record's
       // stream label.
+      const previousFrame = sock.lastFrame;
+      sock.lastFrame = i;
       const p = parsePayload(r.payload);
       if (!p) continue;
       if (p.channel === undefined && typeof p.method === 'string') {
@@ -323,8 +363,12 @@ export function analyzeCapture(records: RawRecord[], instrument: SelectedInstrum
           (method === 'subscribe' && result.snapshot !== undefined && result.snapshot !== (channel !== 'trade'));
         if (mismatch) sock.refused ??= `a response to req_id ${p.req_id} that names another method or subscription than its request`;
         else if (p.success === true && method === 'subscribe' && sock.initial.get(channel) === p.req_id) sock.acked.set(channel, i);
-        else if (p.success === false && (method === 'subscribe' || method === 'unsubscribe')) demand = { at: i, type: method === 'subscribe' && sock.initial.get(channel) === p.req_id ? 'ws_error' : 'ws_close', detail: method === 'subscribe' && sock.initial.get(channel) === p.req_id ? 'subscribe_rejected' : 'resync_failed' };
+        else if (p.success === false && (method === 'subscribe' || method === 'unsubscribe')) demand = failedSettlement(records, sock, previousFrame, i, method === 'subscribe' && sock.initial.get(channel) === p.req_id);
         continue;
+      }
+      if (p.channel === 'book' && p.type === 'snapshot' && Array.isArray(p.data) && p.data.some((item: any) => item?.symbol === S)) {
+        sock.bookSeen = true;
+        sock.resyncAt = null;
       }
       if (p.channel === 'instrument') {
         // A decodable instrument frame whose specification cannot be read refuses the capture (R5, section 8.1): data
@@ -381,7 +425,10 @@ export function analyzeCapture(records: RawRecord[], instrument: SelectedInstrum
     }
     if (r.type === 'ws_open') {
       if (sock) return refuse('R10', i, 'a ws_open while the previous socket has no terminal record');
-      sock = { open: i, requests: new Map(), initial: new Map(), acked: new Map(), instrumentAt: null, instrumentSeen: false, refused: null };
+      sock = {
+        open: i, lastFrame: i, bookSeen: false, resyncAt: null,
+        requests: new Map(), initial: new Map(), acked: new Map(), instrumentAt: null, instrumentSeen: false, refused: null,
+      };
       continue;
     }
     if (r.type === 'ws_error' || r.type === 'ws_close') {

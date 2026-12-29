@@ -1,5 +1,5 @@
 {
-  "description": "Valid fixture schema v2 lines (docs/M2_DATA_CONTRACT.md section 6): headers and events, constructed for illustration; nothing here is venue data (some book values reuse the official kraken-cli test fixture, as noted in capture-record.v1.examples.json). header_recorded_qty8 is a recorded header after the precision migration (qtyScale 1e8, docs/M2_GROK_HANDOFF.md section 0) for a hypothetical capture made after decision conditions C2 and C3 are met. header_recorded_qty6 is the shape at the current engine scale for a substituted pair (decision condition C1), from a separate hypothetical capture; its symbol PAIR/USD is a placeholder, not a venue instrument. Both carry the hash-only rights block, the only one admissible until publishing recorded data is itself cleared in writing under decision condition C2; their rights notes are constructed placeholders and establish nothing. event_book (seq 1) and event_trade (seq 2) are the first two events of header_recorded_qty8's segment and use eight decimal places, matching decimalsOf(qtyScale) for qtyScale 100000000; they are not events of header_recorded_qty6. event_book is the book after the update example in capture-record.v1.examples.json (checksum 1396696505). tests/schemas.test.ts validates each example against schemas/fixture.v2.schema.json (the root and the matching definition) and derives the deliberate failure cases from them.",
+  "description": "Valid fixture schema v2 lines (docs/M2_DATA_CONTRACT.md section 6): headers and events, constructed for illustration; nothing here is venue data (some book values reuse the official kraken-cli test fixture, as noted in capture-record.v1.examples.json). header_recorded_qty8 is a recorded header after the precision migration (qtyScale 1e8, docs/M2_GROK_HANDOFF.md section 0) for a hypothetical capture made after decision conditions C2 and C3 are met. header_recorded_qty6 is the shape at the current engine scale for a substituted pair (decision condition C1), from a separate hypothetical capture; its symbol PAIR/USD is a placeholder, not a venue instrument. Both carry the hash-only rights block, the only one admissible until publishing recorded data is itself cleared in writing under decision condition C2; their rights notes are constructed placeholders and establish nothing. event_book (seq 1) and event_trade (seq 2) are the first two events of header_recorded_qty8's segment and use eight decimal places, matching decimalsOf(qtyScale) for qtyScale 100000000; event_book_qty6 (seq 1) and event_trade_qty6 (seq 2) are matching six-decimal-place events for header_recorded_qty6 (qtyScale 1000000). event_book is the book after the update example in capture-record.v1.examples.json (checksum 1396696505). tests/schemas.test.ts validates each example against schemas/fixture.v2.schema.json (the root, the matching definition, and fixtureLines, which enforces decimalsOf(header.qtyScale) only on header.lotSize, trade.size, and book bids/asks[*].size while keeping additive fields open) and derives the deliberate failure cases from them.",
   "examples": {
     "header_recorded_qty8": {
       "type": "header",
@@ -217,6 +217,42 @@
       "price": "62710.500000",
       "size": "0.00120000",
       "aggressor": "buy"
+    },
+    "event_book_qty6": {
+      "type": "book",
+      "eventId": "8f14e45f-ceea-467a-a866-051f2b3e3a1c:0:12:0",
+      "seq": 1,
+      "obsTime": 1791289200250,
+      "marketTime": 1791289200230,
+      "symbol": "PAIR/USD",
+      "venue": "kraken-spot",
+      "venueSeq": "ts:2026-10-06T12:20:00.230000Z;crc:1994584636",
+      "rawRef": { "fileIndex": 0, "record": 12, "element": 0 },
+      "recvMonoNs": "6200250000000",
+      "bids": [
+        { "price": "100.100000", "size": "1.250000" },
+        { "price": "100.090000", "size": "2.500000" }
+      ],
+      "asks": [
+        { "price": "100.110000", "size": "0.750000" },
+        { "price": "100.120000", "size": "3.000000" }
+      ]
+    },
+    "event_trade_qty6": {
+      "type": "trade",
+      "eventId": "8f14e45f-ceea-467a-a866-051f2b3e3a1c:0:13:0",
+      "seq": 2,
+      "obsTime": 1791289200260,
+      "marketTime": 1791289200255,
+      "symbol": "PAIR/USD",
+      "venue": "kraken-spot",
+      "venueSeq": "id:91234567;ts:2026-10-06T12:20:00.255000Z",
+      "rawRef": { "fileIndex": 0, "record": 13, "element": 0 },
+      "recvMonoNs": "6200260000000",
+      "tradeId": "91234567",
+      "price": "100.110000",
+      "size": "0.050000",
+      "aggressor": "sell"
     }
   }
 }

@@ -1312,6 +1312,34 @@ describe('A10 classifier', () => {
     expect(classifyJsonl(recordedFixture(publishable))).toEqual({ ok: true, kind: 'recorded_v2_publishable' });
   });
 
+  it.each([
+    ['header_recorded_qty6', 'event_book_qty6', 'event_trade_qty6', '0.00000001'],
+    ['header_recorded_qty8', 'event_book', 'event_trade', '0.000001'],
+  ] as const)('allows extension fields only outside the quantity fields owned by each line of %s', (h, b, t, wrong) => {
+    const header = structuredClone(fixtureExamples[h]!);
+    publishable(header.provenance.rights);
+    header.eventCount = 2;
+    const lines = [header, fixtureExamples[b]!, fixtureExamples[t]!];
+    const accepted = { ok: true, kind: 'recorded_v2_publishable' };
+    expect(classifyJsonl(jsonl(lines))).toEqual(accepted);
+
+    for (const [i, keys] of [[0, ['size', 'bids', 'asks']], [1, ['size', 'lotSize']], [2, ['lotSize', 'bids', 'asks']]] as const) {
+      for (const key of keys) {
+        const copy = structuredClone(lines);
+        copy[i]![key] = key === 'size' ? 42 : 'metadata';
+        expect(classifyJsonl(jsonl(copy)), `${copy[i]!.type}.${key}`).toEqual(accepted);
+      }
+    }
+
+    for (const field of ['lotSize', 'size', 'bids', 'asks']) {
+      const copy = structuredClone(lines);
+      if (field === 'lotSize') copy[0]!.lotSize = wrong;
+      else if (field === 'size') copy[2]!.size = wrong;
+      else copy[1]![field][0].size = wrong;
+      expect(classifyJsonl(jsonl(copy)), field).toMatchObject({ ok: false });
+    }
+  });
+
   it('refuses a recorded fixture whose event sizes are not decimalsOf(header.qtyScale) places', () => {
     const width = (size: string, places: number): string => {
       const [whole, frac = ''] = size.split('.');
