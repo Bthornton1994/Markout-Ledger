@@ -1322,10 +1322,32 @@ describe('A10 classifier', () => {
     expect(classifyJsonl(recordedFixture(publishable))).toEqual({ ok: false, reason: 'recorded fixtures are private even with sample_permitted metadata' });
   });
 
-  it.each([
+  const recordedScales = [
     ['header_recorded_qty6', 'event_book_qty6', 'event_trade_qty6', '0.00000001'],
     ['header_recorded_qty8', 'event_book', 'event_trade', '0.000001'],
-  ] as const)('allows extension fields only outside the quantity fields owned by each line of %s', (h, b, t, wrong) => {
+  ] as const;
+
+  it.each(recordedScales)('diagnoses structural errors before refusing hash-only fixtures for %s', (h, b, t, wrong) => {
+    for (const redistribution of ['unclear', 'prohibited']) {
+      const header = structuredClone(fixtureExamples[h]!);
+      header.eventCount = 2;
+      Object.assign(header.provenance.rights, { redistribution, publication: 'hash_only' });
+      const book = fixtureExamples[b]!;
+      const trade = fixtureExamples[t]!;
+      const check = (first: Json, last: Json, reason: RegExp) => {
+        expect(classifyJsonl(jsonl([first, book, last])), redistribution).toMatchObject({
+          ok: false, reason: expect.stringMatching(reason),
+        });
+      };
+      check(header, trade, /recorded fixtures are private/);
+      check(header, { ...trade, size: null }, /event 2 does not match/);
+      check(header, { ...trade, size: wrong }, /decimalsOf\(qtyScale\)/);
+      check(header, { ...trade, extra: captureExamples.message_trade }, /line 3 carries a raw capture record nested/);
+      check({ ...header, eventCount: 3 }, trade, /eventCount 3 does not match the 2 events/);
+    }
+  });
+
+  it.each(recordedScales)('allows extension fields only outside the quantity fields owned by each line of %s', (h, b, t, wrong) => {
     const header = structuredClone(fixtureExamples[h]!);
     publishable(header.provenance.rights);
     header.eventCount = 2;
@@ -1375,12 +1397,15 @@ describe('A10 classifier', () => {
     expect(classifyJsonl(atScale('header_recorded_qty6', 8))).toMatchObject({ ok: false, reason: expect.stringMatching(/decimalsOf\(qtyScale\)/) });
   });
 
-  it('refuses as publishable a recorded fixture whose rights block lacks termsUrl, termsCheckedOn or checkedBy, or a permitted one without its note', () => {
-    for (const key of ['termsUrl', 'termsCheckedOn', 'checkedBy', 'note']) {
+  it.each(['termsUrl', 'termsCheckedOn', 'checkedBy', 'note'])(
+    'diagnoses missing rights.%s in the header before the privacy refusal',
+    (key) => {
       const verdict = classifyJsonl(recordedFixture((r) => { publishable(r); delete r[key]; }));
-      expect(verdict, key).toMatchObject({ ok: false });
-    }
-  });
+      expect(verdict).toMatchObject({
+        ok: false, reason: expect.stringContaining(`$defs/header: /provenance/rights must have required property '${key}'`),
+      });
+    },
+  );
 
   it('refuses a raw capture record nested at any depth in a recorded fixture, and keeps other undeclared keys open', () => {
     const rawRecord = captureExamples.message_trade as Json;
@@ -1422,9 +1447,9 @@ describe('A10 classifier', () => {
     ['raw capture records', jsonl([captureExamples.manifest_start, captureExamples.message_book_update]), /line 1 is a raw capture record/],
     ['a raw capture record appended to a synthetic fixture', withLines([...syntheticLines, JSON.stringify(captureExamples.message_trade)]), /is a raw capture record/],
     ['a line carrying both receive clocks under an unknown type', withLines([...syntheticLines.slice(0, 2), JSON.stringify({ type: 'frame', recvWallMs: 1, recvMonoNs: '1' })]), /line 3 is a raw capture record/],
-    // Recorded fixtures without the required rights shape.
-    ['a recorded fixture whose rights are unclear and hash-only (the only admissible block today)', recordedFixture(() => {}), /Legacy sample validation requires redistribution "permitted" and publication "sample_permitted"/],
-    ['a recorded fixture with redistribution permitted but publication hash-only', recordedFixture((r) => (r.redistribution = 'permitted')), /Legacy sample validation requires redistribution "permitted"/],
+    // Private recorded fixtures and malformed rights blocks.
+    ['a recorded fixture whose rights are unclear and hash-only', recordedFixture(() => {}), /recorded fixtures are private/],
+    ['a recorded fixture with redistribution permitted but publication hash-only', recordedFixture((r) => (r.redistribution = 'permitted')), /recorded fixtures are private/],
     ['a recorded fixture without a rights block', recordedFixture((r) => r, (h) => delete h.provenance.rights), /\$defs\/header: \/provenance must have required property 'rights'/],
     ['a recorded fixture whose permitted note is only a zero-width space', recordedFixture((r) => { publishable(r); r.note = '\u200b'; }), /\/provenance\/rights\/note must match pattern/],
     ['a recorded fixture whose event count does not match', recordedFixture(publishable, (h) => (h.eventCount = 3)), /eventCount 3 does not match the 2 events/],

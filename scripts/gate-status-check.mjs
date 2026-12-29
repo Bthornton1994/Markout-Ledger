@@ -76,8 +76,12 @@ requireText('docs/DEPLOYMENT_ROLLBACK.md', read('docs/DEPLOYMENT_ROLLBACK.md'), 
   }
   requireText(path, text, 'C2, C3, and C5 remain UNMET.');
   requireText(path, text, 'Publication is excluded.');
-  for (const use of ['i', 'ii', 'iii']) requireText(path, text, `| Use (${use}) record date, source, outcome | ________ |`);
-  requireBlankRows(path, text, ['Use (', 'P0 payload', 'Currency', 'Pull request #3', 'Live quick-start', 'Host in', 'Operator resides', '`tradeIdOrdered`', '`per_fill`', '15 s liveness', 'Remaining section 4']);
+  const uses = ['i', 'ii', 'iii'];
+  for (const use of uses) requireText(path, text, `| Use (${use}) record date, source, outcome | ________ |`);
+  if (requireBlankRows(path, text, ['Use (']) !== uses.length) {
+    problems.push(`${path}: expected exactly three private uses`);
+  }
+  requireBlankRows(path, text, ['P0 payload', 'Currency', 'Pull request #3', 'Live quick-start', 'Host in', 'Operator resides', '`tradeIdOrdered`', '`per_fill`', '15 s liveness', 'Remaining section 4']);
   refuseCleared(path, text);
 }
 

@@ -315,10 +315,6 @@ function classifyRecordedV2(header: Record<string, any>, events: Record<string, 
   if (header.synthetic !== false) {
     return fail('a version-2 synthetic fixture is not an allowed format (the synthetic generator writes version 1)');
   }
-  const rights = header.provenance.rights as Record<string, unknown>;
-  if (rights.redistribution !== 'permitted' || rights.publication !== 'sample_permitted') {
-    return fail('recorded fixtures are private. Legacy sample validation requires redistribution "permitted" and publication "sample_permitted"');
-  }
   for (const [i, event] of events.entries()) {
     if (!v2Event(event)) return fail(`event ${i + 1} does not match fixture.v2 $defs/event: ${firstError(v2Event.errors)}`);
   }
@@ -330,6 +326,7 @@ function classifyRecordedV2(header: Record<string, any>, events: Record<string, 
   if (header.eventCount !== events.length) {
     return fail(`the header's eventCount ${String(header.eventCount)} does not match the ${events.length} events present`);
   }
+  // Diagnose malformed private fixtures above. No rights metadata permits a recorded fixture in Git.
   return fail('recorded fixtures are private even with sample_permitted metadata');
 }
 

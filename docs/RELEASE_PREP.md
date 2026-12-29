@@ -156,11 +156,11 @@ These decisions are still open. This file does not make them.
 While C2 or C3 is unmet:
 
 - Do not run a P0 listing.
-- Do not make venue or data-use claims. The only exception while C5 alone remains unmet requires current C2 (including the P0 payload retention answer) and same-day C3. Only the owner may post the P0 completion date and PR-0 or substitute decision on pull request #3. Never post venue data, instrument values, hashes or reports.
+- Do not make venue or data-use claims.
 
 While C2, C3, or C5 is unmet:
 
 - Do not capture.
-- Do not make venue or data-use claims.
+- Do not make venue or data-use claims. The only exception while C5 alone remains unmet requires current C2 (including the P0 payload retention answer) and same-day C3. Only the owner may post the P0 completion date and PR-0 or substitute decision on pull request #3. Never post venue data, instrument values, hashes or reports.
 
 P0 does not wait for C5. Capture waits for C5 and also for the cleared implementation SHA (PR-0 at Z unless the owner skips PR-0, PR-1 at Y, and every later documents change and PR-1 follow-up the capture depends on), and for P0, C1 and C4. This file does not supply those clearances and does not amend [M2_DATA_SOURCE_DECISION.md](M2_DATA_SOURCE_DECISION.md). That document already says the P0 listing does not run until C2 and C3 are met, that the P0 listing does not depend on C5, and that nothing is captured until C2, C3, and C5 are met. The provisional venue text already in the Milestone 2 documents is not repeated here as a clearance.

@@ -59,7 +59,7 @@ The repository has no recorded market data, and this path has only been tested w
 recorded. For a real run the owner has to supply:
 
 1. **Clearance.** Nothing may be captured while C2, C3 and C5 are unmet ([OWNER_GATE_STATUS.md](OWNER_GATE_STATUS.md)).
-   Keep reports on recorded data private as well: publishing derived output needs its own clearance under C2.
+   Keep reports on recorded data private. The personal-use workflow excludes publication of recorded data and all derived output.
 2. **At least 8 sessions** with the default folds (3 training, 1 test, at least 5 folds), of 60 minutes or more to match
    the M2 protocol. They must be from one instrument and one venue, in time order, without overlap, listed oldest first.
    One may start at the moment another ends, but then only one of them may hold what was observed at that moment.

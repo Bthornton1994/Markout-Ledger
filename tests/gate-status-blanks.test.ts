@@ -93,11 +93,13 @@ describe('scripts/gate-status-check.mjs', () => {
     ['docs/OWNER_GATE_STATUS.md', '| C3 | UNMET | ________ |', '| C3 | MET | 2026-09-30 |'],
     ['docs/OWNER_GATE_STATUS.md', 'Publication is excluded.', 'Publication is allowed.'],
     ['docs/OWNER_GATE_STATUS.md', '| Use (iii) record date, source, outcome | ________ |', ''],
+    ['docs/OWNER_GATE_STATUS.md', '| Use (iii) record date, source, outcome | ________ |',
+      '| Use (iii) record date, source, outcome | ________ |\n| Use (iv) record date, source, outcome | ________ |'],
     ['docs/OWNER_GATE_STATUS.md', '| P0 payload retention answer | ________ |', '| P0 payload retention answer | covered |'],
     ['docs/OWNER_P0_READINESS.md', '| Listing date | ________ |', '| Listing date | 2026-09-30 |'],
     ['docs/POST_MERGE_OWNER_PACKET.md', '| C5 | ________ |', '| C5 | read 2026-09-30 |'],
     ['docs/DEPLOYMENT_ROLLBACK.md', '| C2 | ________ |', '| C2 | attested |'],
-  ])('fails when %s has %s filled', (path, blank, filled) => {
+  ])('rejects change %# to %s at %s', (path, blank, filled) => {
     const root = copy();
     const text = readFileSync(join(root, path), 'utf8');
     expect(text.split(blank)).toHaveLength(2);
