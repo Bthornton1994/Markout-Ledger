@@ -4,7 +4,7 @@
 // `synthetic: false`, only to exercise the path a real recording would take. They are written to a temporary folder
 // and never committed: the repository rule A10 refuses such a file.
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -231,6 +231,25 @@ describe.concurrent('evaluation command', () => {
     expect(readdirSync(out).map((f) => readFileSync(join(out, f), 'utf8'))).toEqual(before);
   });
 
+  it('protects a config inside the lock folder even under an exact valid lock filename', async ({ expect }) => {
+    const out = join(tmp, 'lock-input');
+    const lockDir = join(out, LOCK_NAME);
+    mkdirSync(lockDir, { recursive: true });
+    writeFileSync(join(out, 'walk-forward.json'), 'report json', 'utf8');
+    writeFileSync(join(out, 'summary.txt'), 'report text', 'utf8');
+    const configInLock = join(lockDir, '0-walk-forward.json.old');
+    const configText = readFileSync(EXAMPLE, 'utf8');
+    writeFileSync(configInLock, configText, 'utf8');
+    const altConfig = join(tmp, 'lock-input', '..', process.platform === 'win32' ? 'LOCK-INPUT' : 'lock-input', LOCK_NAME, '0-walk-forward.json.old');
+    const r = await cli('--prior-trials', '0', '--sessions', '4', '--config', altConfig, '--out', out);
+    expect(r).toMatchObject({ status: 1, stdout: '' });
+    expect(r.stderr).toContain(`look into ${lockDir} by hand: it is not, or not only, what this command leaves behind.`);
+    expect(r.stderr).not.toMatch(/delete .*\.evaluation\.lock/);
+    expect(readFileSync(configInLock, 'utf8')).toBe(configText);
+    expect(readFileSync(join(out, 'walk-forward.json'), 'utf8')).toBe('report json');
+    expect(readFileSync(join(out, 'summary.txt'), 'utf8')).toBe('report text');
+  });
+
   it.each(['walk-forward.json', 'summary.txt'])('refuses an output folder where %s is a folder, before running', async (name) => {
     const out = join(tmp, `blocked-${name}`);
     mkdirSync(join(out, name), { recursive: true });
@@ -322,10 +341,268 @@ describe('writing the report', () => {
     expect(existsSync(path)).toBe(true);
   });
 
+  it('fails closed when expected names are omitted for a nonempty lock', () => {
+    const dir = folder('omitted-names', old);
+    const path = join(dir, LOCK_NAME);
+    mkdirSync(path);
+    writeFileSync(join(path, '0-a.json.old'), 'x');
+    expect(recovery(dir)).toBe(`look into ${path} by hand: it is not, or not only, what this command leaves behind. Move it away or choose another output folder`);
+  });
+
+  it.each<[string, (dir: string) => void]>([
+    ['a directory with a valid entry name', (dir) => { mkdirSync(join(dir, LOCK_NAME, '0-a.json.old'), { recursive: true }); }],
+    ['a hardlinked entry', (dir) => {
+      mkdirSync(join(dir, LOCK_NAME));
+      writeFileSync(join(dir, 'precious.json'), 'keep');
+      linkSync(join(dir, 'precious.json'), join(dir, LOCK_NAME, '0-a.json.old'));
+    }],
+    ['a lone .old with no .new and no report outside', (dir) => {
+      rmSync(join(dir, 'a.json'));
+      mkdirSync(join(dir, LOCK_NAME));
+      writeFileSync(join(dir, LOCK_NAME, '0-a.json.old'), 'only copy');
+    }],
+    ['a nonempty .none marker', (dir) => {
+      mkdirSync(join(dir, LOCK_NAME));
+      writeFileSync(join(dir, LOCK_NAME, '0-a.json.none'), 'not empty');
+    }],
+    ['conflicting .old and .none for the same slot', (dir) => {
+      mkdirSync(join(dir, LOCK_NAME));
+      writeFileSync(join(dir, LOCK_NAME, '0-a.json.old'), 'old');
+      writeFileSync(join(dir, LOCK_NAME, '0-a.json.none'), '');
+      writeFileSync(join(dir, LOCK_NAME, '1-b.txt.new'), 'new');
+    }],
+    ['a non-file external report target', (dir) => {
+      rmSync(join(dir, 'a.json'));
+      mkdirSync(join(dir, 'a.json'));
+      mkdirSync(join(dir, LOCK_NAME));
+      writeFileSync(join(dir, LOCK_NAME, '0-a.json.old'), 'old');
+      writeFileSync(join(dir, LOCK_NAME, '0-a.json.new'), 'new');
+    }],
+    ['ambiguous .old and .new with an existing target', (dir) => {
+      mkdirSync(join(dir, LOCK_NAME));
+      writeFileSync(join(dir, LOCK_NAME, '0-a.json.old'), 'old');
+      writeFileSync(join(dir, LOCK_NAME, '0-a.json.new'), 'new');
+    }],
+  ])('fails closed for %s', (what, setup) => {
+    const dir = folder(`fail-closed-${what}`, old);
+    setup(dir);
+    const path = join(dir, LOCK_NAME);
+    const manual = `look into ${path} by hand: it is not, or not only, what this command leaves behind. Move it away or choose another output folder`;
+    expect(recovery(dir, readdirSync, Object.keys(next))).toBe(manual);
+    if (what !== 'a non-file external report target') {
+      expect(() => checkPublishable(dir, Object.keys(next), 0)).toThrow(/by hand: it is not, or not only/);
+    }
+  });
+
+  it('fails closed when the lock is a junction', () => {
+    const expected = Object.keys(next);
+    const junctionDir = folder('junction-lock', old);
+    const targetDir = join(junctionDir, 'real-empty');
+    mkdirSync(targetDir);
+    const path = join(junctionDir, LOCK_NAME);
+    symlinkSync(targetDir, path, 'junction');
+    expect(recovery(junctionDir, readdirSync, expected)).toBe(`look into ${path} by hand: it is not, or not only, what this command leaves behind. Move it away or choose another output folder`);
+    expect(() => checkPublishable(junctionDir, expected, 0)).toThrow(/by hand: it is not, or not only/);
+  });
+
+  it('preserves a foreign file arriving during successful publication and blocks later runs', () => {
+    const dir = folder('foreign-during-publish', old);
+    const foreign = join(dir, LOCK_NAME, '0-config.json.old');
+    let n = 0;
+    const rename = (from: string, to: string): void => {
+      renameSync(from, to);
+      if (++n === 1) writeFileSync(foreign, 'unrelated config', 'utf8');
+    };
+    const remark = publishTogether(dir, next, { rename });
+    expect(remark).toContain(`Look into ${join(dir, LOCK_NAME)} by hand before moving or deleting anything`);
+    expect(remark).not.toMatch(/until it is deleted/);
+    expect(readFileSync(foreign, 'utf8')).toBe('unrelated config');
+    expect(readFileSync(join(dir, 'a.json'), 'utf8')).toBe('new a');
+    expect(readFileSync(join(dir, 'b.txt'), 'utf8')).toBe('new b');
+    expect(() => checkPublishable(dir, Object.keys(next), 0)).toThrow(/by hand: it is not, or not only/);
+  });
+
+  it('preserves a foreign file arriving during a failed publication that rolls back', () => {
+    const dir = folder('foreign-during-rollback', old);
+    const foreign = join(dir, LOCK_NAME, '0-config.json.old');
+    let n = 0;
+    const rename = (from: string, to: string): void => {
+      n++;
+      if (n === 1) writeFileSync(foreign, 'unrelated config', 'utf8');
+      if (n === 2) throw new Error('disk trouble');
+      renameSync(from, to);
+    };
+    expect(() => publishTogether(dir, next, { rename })).toThrow(/disk trouble;.*by hand before moving or deleting anything/);
+    expect(readFileSync(foreign, 'utf8')).toBe('unrelated config');
+    expect(readFileSync(join(dir, 'a.json'), 'utf8')).toBe('old a');
+    expect(readFileSync(join(dir, 'b.txt'), 'utf8')).toBe('old b');
+    expect(() => checkPublishable(dir, Object.keys(next), 0)).toThrow(/by hand: it is not, or not only/);
+  });
+
+  it('preserves a foreign file placed at a vacated .new slot during successful publication', () => {
+    const dir = folder('vacated-new', old);
+    const vacated = join(dir, LOCK_NAME, '0-a.json.new');
+    let n = 0;
+    const rename = (from: string, to: string): void => {
+      renameSync(from, to);
+      if (++n === 2) writeFileSync(vacated, 'user file at vacated new', 'utf8');
+    };
+    const remark = publishTogether(dir, next, { rename });
+    expect(remark).toContain(`Look into ${join(dir, LOCK_NAME)} by hand before moving or deleting anything`);
+    expect(readFileSync(vacated, 'utf8')).toBe('user file at vacated new');
+    expect(readFileSync(join(dir, 'a.json'), 'utf8')).toBe('new a');
+    expect(readFileSync(join(dir, 'b.txt'), 'utf8')).toBe('new b');
+  });
+
+  it('refuses to overwrite a foreign file arriving at the next .old backup slot', () => {
+    const dir = folder('collision-next-old', old);
+    const backup = join(dir, LOCK_NAME, '1-b.txt.old');
+    let n = 0;
+    const rename = (from: string, to: string): void => {
+      renameSync(from, to);
+      if (++n === 2) writeFileSync(backup, 'foreign backup', 'utf8');
+    };
+    expect(() => publishTogether(dir, next, { rename })).toThrow(/1-b\.txt\.old already exists.*by hand before moving or deleting anything/);
+    expect(readFileSync(backup, 'utf8')).toBe('foreign backup');
+    expect(readFileSync(join(dir, 'a.json'), 'utf8')).toBe('old a');
+    expect(readFileSync(join(dir, 'b.txt'), 'utf8')).toBe('old b');
+  });
+
+  it('preserves a foreign file placed at a vacated .old slot during rollback', () => {
+    const dir = folder('vacated-old-rollback', old);
+    const vacated = join(dir, LOCK_NAME, '0-a.json.old');
+    let n = 0;
+    const rename = (from: string, to: string): void => {
+      n++;
+      if (n === 3) throw new Error('disk trouble');
+      renameSync(from, to);
+      if (from === vacated) writeFileSync(vacated, 'user file at vacated old', 'utf8');
+    };
+    expect(() => publishTogether(dir, next, { rename })).toThrow(/disk trouble;.*by hand before moving or deleting anything/);
+    expect(readFileSync(vacated, 'utf8')).toBe('user file at vacated old');
+    expect(readFileSync(join(dir, 'a.json'), 'utf8')).toBe('old a');
+    expect(readFileSync(join(dir, 'b.txt'), 'utf8')).toBe('old b');
+  });
+
+  it('rechecks input aliasing under the lock before moving', () => {
+    const dir = folder('alias-under-lock', old);
+    const target = join(dir, 'a.json');
+    expect(() => publishTogether(dir, next, { inputs: [target] })).toThrow(/the report would replace the input file/);
+    expect(readFileSync(target, 'utf8')).toBe('old a');
+  });
+
+  it('does not confuse a sibling file sharing the lock name prefix with a lock entry', () => {
+    const dir = folder('lock-prefix-sibling', {});
+    expect(publishTogether(dir, { '.evaluation.locked.txt': 'published' })).toBeNull();
+    expect(content(dir)).toEqual({ '.evaluation.locked.txt': 'published' });
+  });
+
+  it('preserves a foreign file replacing 0-a.json.old inside rename 1', () => {
+    const dir = folder('foreign-replace-old', old);
+    const oldA = join(dir, LOCK_NAME, '0-a.json.old');
+    let n = 0;
+    const remark = publishTogether(dir, next, {
+      rename: (from, to) => {
+        renameSync(from, to);
+        if (++n === 1) {
+          renameSync(oldA, join(dir, 'relocated-old-a'));
+          writeFileSync(oldA, 'foreign old', 'utf8');
+        }
+      },
+    });
+    expect(remark).toContain('by hand before moving or deleting anything');
+    expect(readFileSync(oldA, 'utf8')).toBe('foreign old');
+  });
+
+  it('preserves a foreign file swapping 1-b.txt.new after rename 1', () => {
+    const dir = folder('foreign-swap-new', old);
+    const newB = join(dir, LOCK_NAME, '1-b.txt.new');
+    let n = 0;
+    expect(() => publishTogether(dir, next, {
+      rename: (from, to) => {
+        renameSync(from, to);
+        if (++n === 1) {
+          renameSync(newB, join(dir, 'orig-new-b'));
+          writeFileSync(newB, 'foreign new b', 'utf8');
+        }
+      },
+    })).toThrow(/is no longer the file expected.*by hand before moving or deleting anything/);
+    expect(readFileSync(newB, 'utf8')).toBe('foreign new b');
+    expect(readFileSync(join(dir, 'b.txt'), 'utf8')).toBe('old b');
+  });
+
+  it('preserves a foreign file occupying vacated a.json after rename 1', () => {
+    const dir = folder('foreign-occupy-target', old);
+    let n = 0;
+    expect(() => publishTogether(dir, next, {
+      rename: (from, to) => {
+        renameSync(from, to);
+        if (++n === 1) writeFileSync(join(dir, 'a.json'), 'foreign a', 'utf8');
+      },
+    })).toThrow(/already exists.*by hand before moving or deleting anything/);
+    expect(readFileSync(join(dir, 'a.json'), 'utf8')).toBe('foreign a');
+  });
+
+  it('preserves a foreign file replacing published a.json before rename 3 throws', () => {
+    const dir = folder('foreign-replace-published', old);
+    let n = 0;
+    expect(() => publishTogether(dir, next, {
+      rename: (from, to) => {
+        if (++n === 3) throw new Error('disk trouble');
+        renameSync(from, to);
+        if (n === 2) {
+          renameSync(join(dir, 'a.json'), join(dir, 'moved-new-a'));
+          writeFileSync(join(dir, 'a.json'), 'foreign published a', 'utf8');
+        }
+      },
+    })).toThrow(/disk trouble;.*by hand before moving or deleting anything/);
+    expect(readFileSync(join(dir, 'a.json'), 'utf8')).toBe('foreign published a');
+  });
+
+  it('preserves a foreign file occupying 0-a.json.new during first-report rollback', () => {
+    const dir = folder('foreign-first-report-new', {});
+    const newA = join(dir, LOCK_NAME, '0-a.json.new');
+    let n = 0;
+    expect(() => publishTogether(dir, next, {
+      rename: (from, to) => {
+        if (++n === 2) throw new Error('disk trouble');
+        renameSync(from, to);
+        if (n === 1) writeFileSync(newA, 'foreign new a', 'utf8');
+      },
+    })).toThrow(/disk trouble;.*by hand before moving or deleting anything/);
+    expect(() => checkPublishable(dir, Object.keys(next), 0)).toThrow(/by hand: it is not, or not only/);
+    expect(readFileSync(newA, 'utf8')).toBe('foreign new a');
+  });
+
+  it('does not claim the lock is gone when only an entry vanished during inspection', () => {
+    const dir = folder('vanished-entry', old);
+    mkdirSync(join(dir, LOCK_NAME));
+    const advice = recovery(dir, () => ['0-a.json.old'], Object.keys(next));
+    expect(advice).toMatch(/by hand and do not delete it yet: it could not be read \(ENOENT/);
+  });
+
+  it.each<[string, string[]]>([
+    ['an unexpected indexed file name', ['0-config.json.old']],
+    ['an unexpected file next to a valid one', ['0-a.json.old', '0-config.json.old']],
+    ['a report file under the wrong index slot', ['1-a.json.old']],
+    ['another report file under the wrong index slot', ['0-b.txt.new']],
+  ])('does not advise deleting a lock folder containing %s', (what, entries) => {
+    const dir = folder(`unexpected-${what}`, old);
+    const path = join(dir, LOCK_NAME);
+    mkdirSync(path);
+    for (const f of entries) writeFileSync(join(path, f), 'x');
+    const expected = Object.keys(next);
+    const manual = `look into ${path} by hand: it is not, or not only, what this command leaves behind. Move it away or choose another output folder`;
+    expect(recovery(dir, readdirSync, expected)).toBe(manual);
+    expect(() => checkPublishable(dir, expected, 0)).toThrow(/by hand: it is not, or not only/);
+    expect(() => publishTogether(dir, next, { waitMs: 0 })).toThrow(/by hand: it is not, or not only/);
+    expect(existsSync(path)).toBe(true);
+  });
+
   it('succeeds with a remark when only cleaning up fails', () => {
     const dir = folder('cleanup', old);
     const remark = publishTogether(dir, next, { remove: () => { throw new Error('in use'); } });
-    expect(remark).toMatch(/\.evaluation\.lock could not be removed and blocks later runs until it is deleted: in use$/);
+    expect(remark).toMatch(/\.evaluation\.lock could not be removed and blocks later runs: in use\. Look into .*\.evaluation\.lock by hand before moving or deleting anything$/);
     for (const [f, text] of Object.entries(next)) expect(readFileSync(join(dir, f), 'utf8')).toBe(text);
   });
 
@@ -371,7 +648,7 @@ describe('writing the report', () => {
     const dir = folder('unreadable', { 'b.txt': 'old b' });
     mkdirSync(join(dir, LOCK_NAME));
     for (const f of ['0-a.json.old', '0-a.json.new']) writeFileSync(join(dir, LOCK_NAME, f), 'x');
-    expect(recovery(dir)).toMatch(/move 0-a\.json\.old out of/);
+    expect(recovery(dir, readdirSync, Object.keys(next))).toMatch(/move 0-a\.json\.old out of/);
     const advice = recovery(dir, () => { throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }); });
     expect(advice).toMatch(/by hand and do not delete it yet: it could not be read \(EACCES: permission denied\) and may hold the only copy/);
     rmSync(join(dir, LOCK_NAME), { recursive: true });
