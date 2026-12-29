@@ -156,7 +156,7 @@ These decisions are still open. This file does not make them.
 While C2 or C3 is unmet:
 
 - Do not run a P0 listing.
-- Do not make venue or data-use claims.
+- Do not make venue or data-use claims. The only exception while C5 alone remains unmet requires current C2 (including the P0 payload retention answer) and same-day C3. Only the owner may post the P0 completion date and PR-0 or substitute decision on pull request #3. Never post venue data, instrument values, hashes or reports.
 
 While C2, C3, or C5 is unmet:
 

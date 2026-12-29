@@ -27,8 +27,11 @@ describe('owner gate status stays UNMET and blank', () => {
   });
 
   it('names the evidence each gate needs without supplying it', () => {
-    for (const use of ['(i)', '(ii)', '(iii)', '(iv)']) expect(status).toContain(`- ${use} `);
+    for (const use of ['(i)', '(ii)', '(iii)']) expect(status).toContain(`- ${use} `);
     expect(status).toMatch(/P0 payload retention answer/);
+    expect(status).toContain('Publication is excluded.');
+    expect(status).not.toContain('| Use (iv)');
+    expect(status).toContain('Only two dated yes answers pass.');
     expect(status).toMatch(/Currency: before the P0 listing, and again before each capture day/);
     expect(status).toMatch(/Host located in a served US state: yes or no\./);
     expect(status).toMatch(/Operator resides in a served US state: yes or no\./);
@@ -56,6 +59,8 @@ describe('owner P0 readiness is owner only and not authorized', () => {
 
   it('keeps P0 away from agents and the venue payload out of the repository, and keeps capture behind C5', () => {
     expect(p0).toMatch(/every agent, subagent or automated session never run P0/);
+    expect(p0).toContain('Keep the instrument list, precision, increments, status and all hashes private.');
+    expect(p0).not.toContain('derived statement');
     expect(p0).toMatch(/Never commit it, never paste it into a pull request/);
     expect(p0).toMatch(/C5 is not required for P0\. C5 is required before any capture/);
   });
@@ -86,6 +91,8 @@ describe('scripts/gate-status-check.mjs', () => {
 
   it.each([
     ['docs/OWNER_GATE_STATUS.md', '| C3 | UNMET | ________ |', '| C3 | MET | 2026-09-30 |'],
+    ['docs/OWNER_GATE_STATUS.md', 'Publication is excluded.', 'Publication is allowed.'],
+    ['docs/OWNER_GATE_STATUS.md', '| Use (iii) record date, source, outcome | ________ |', ''],
     ['docs/OWNER_GATE_STATUS.md', '| P0 payload retention answer | ________ |', '| P0 payload retention answer | covered |'],
     ['docs/OWNER_P0_READINESS.md', '| Listing date | ________ |', '| Listing date | 2026-09-30 |'],
     ['docs/POST_MERGE_OWNER_PACKET.md', '| C5 | ________ |', '| C5 | read 2026-09-30 |'],
