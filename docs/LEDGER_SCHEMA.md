@@ -12,6 +12,14 @@ The ledger (`src/ledger/`) is append-only and hash-chained. Every entry is froze
 
 `Ledger.verify(entries)` recomputes the chain. Money, price and quantity fields are decimal strings with six places; parse them with `parseMoney` / `parsePrice` / `parseQty`. Wall-clock timings are deliberately excluded so two replays of the same inputs produce byte-identical ledgers.
 
+## Markout units and compatibility
+
+Measured `outcome.markoutBps` is the signed money markout divided by that fill portion's notional, multiplied by 10,000. Each per-horizon `avgMarkoutBps` in controller reviews and replay summaries uses the sum of measured markouts divided by the sum of their notionals, multiplied by 10,000. Both are decimal strings in **basis points**, rounded once to six decimal places, with ties away from zero. Unmeasured outcomes retain null markouts. Zero total notional yields `"0.000000"`.
+
+The version 1 replay at commit `fd6d1c47692168609d501915cb8a98a6695064d3` rounded these ratios to whole basis points and then formatted those integers as millionths. For example, a markout of 0.055 on 49.95 was written as `"0.000011"` instead of `"11.011011"`. Rescaling an old value cannot recover the lost precision.
+
+This correction keeps the version 1 fields and types. Use the producing revision to distinguish old results. Preserve original ledger bytes and verify them against their original hashes. Regenerate from the same input and configuration for corrected measurements. Changed entries change their hash and the chain that follows. A controller that consumes the corrected averages may also change its decisions.
+
 ## Event types
 
 Run lifecycle

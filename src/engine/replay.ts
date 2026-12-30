@@ -15,6 +15,7 @@ import {
   fmtMoney,
   fmtPrice,
   fmtQty,
+  formatDecimal,
   maxBig,
   minBig,
   mulDivHalfUp,
@@ -137,13 +138,20 @@ function newHorizonAcc(): HorizonAcc {
   return { count: 0, sumMarkout: 0n, sumNotional: 0n, negativeCount: 0 };
 }
 
+// bpsOf rounds to an integer. Scale the numerator first to round only once,
+// at six decimal places of a basis point, independent of the money scale.
+function formatMarkoutBps(markout: bigint, fillNotional: bigint): string {
+  const scale = 1_000_000n;
+  return formatDecimal(bpsOf(markout * scale, fillNotional), scale);
+}
+
 function horizonStats(horizonMs: number, acc: HorizonAcc | undefined): OutcomeHorizonStats {
   const a = acc ?? newHorizonAcc();
   return {
     horizonMs,
     count: a.count,
     sumMarkout: fmtMoney(a.sumMarkout),
-    avgMarkoutBps: fmtMoney(bpsOf(a.sumMarkout, a.sumNotional)),
+    avgMarkoutBps: formatMarkoutBps(a.sumMarkout, a.sumNotional),
     negativeCount: a.negativeCount,
   };
 }
@@ -803,7 +811,6 @@ class ReplayEngine {
     const mid = chosen.ref.mid;
     const midValue = notional(mid, fill.qty);
     const markout = fill.side === 'buy' ? midValue - fillNotional : fillNotional - midValue;
-    const markoutBps = bpsOf(markout, fillNotional);
     for (const map of [this.win.outcomes, this.cumulativeOutcomes]) {
       const acc = map.get(horizonMs) ?? newHorizonAcc();
       acc.count++;
@@ -832,7 +839,7 @@ class ReplayEngine {
       midObsTime: chosen.ref.obsTime,
       midSelection: chosen.selection,
       markout: fmtMoney(markout),
-      markoutBps: fmtMoney(markoutBps),
+      markoutBps: formatMarkoutBps(markout, fillNotional),
       status: 'measured',
     });
   }
