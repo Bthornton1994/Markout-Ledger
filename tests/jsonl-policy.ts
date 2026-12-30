@@ -43,7 +43,7 @@
 // found. Both detect; neither prevents anything that has already been pushed (contract section 6.5).
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Ajv2020, type ErrorObject, type ValidateFunction } from 'ajv/dist/2020.js';
 import addFormatsModule from 'ajv-formats';
@@ -654,6 +654,10 @@ export function classifyRepoPath(path: string, root: string = repoRootPath): Ver
  */
 const FALLBACK_SKIP = new Set(['.git', 'node_modules', 'out', 'dist']);
 
+// Match git ls-files in an exported tree. Only convert native directory separators,
+// so a literal backslash in a POSIX filename stays part of that filename.
+const archiveName = (root: string, path: string): string => relative(root, path).split(sep).join('/');
+
 /**
  * Every tracked file under `root` that the rule covers (hygieneKind), as root-relative paths.
  *
@@ -674,14 +678,15 @@ export function trackedHygieneFiles(root: string = repoRootPath): string[] {
   const walk = (dir: string): void => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
+      const name = archiveName(root, path);
       if (entry.isDirectory()) {
         // A directory named like a covered file is how an export (git archive) writes a submodule entry: list it, so
         // classifyRepoPath rejects it as it does in a git checkout.
-        const kind = hygieneKind(relative(root, path));
-        if (kind === 'jsonl' || kind === 'normalize_report') found.push(relative(root, path));
+        const kind = hygieneKind(name);
+        if (kind === 'jsonl' || kind === 'normalize_report') found.push(name);
         if (!(dir === root && FALLBACK_SKIP.has(entry.name))) walk(path);
-      } else if (covered(relative(root, path))) {
-        found.push(relative(root, path));
+      } else if (covered(name)) {
+        found.push(name);
       }
     }
   };
@@ -706,8 +711,9 @@ export function trackedOtherFiles(root: string = repoRootPath): string[] {
       const path = join(dir, entry.name);
       if (entry.isDirectory()) {
         if (!(dir === root && FALLBACK_SKIP.has(entry.name))) walk(path);
-      } else if ((entry.isFile() || entry.isSymbolicLink()) && other(relative(root, path))) {
-        found.push(relative(root, path));
+      } else if (entry.isFile() || entry.isSymbolicLink()) {
+        const name = archiveName(root, path);
+        if (other(name)) found.push(name);
       }
     }
   };

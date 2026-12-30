@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   canonicalReport,
@@ -90,18 +91,24 @@ describe('A10: every tracked file the rule covers is allowed (fail closed)', () 
   });
 
   it('finds no raw capture record on a line of its own in any other tracked text file, whatever its name', () => {
+    if (!existsSync(join(repoRootPath, '.git'))) {
+      const paths = trackedOtherFiles();
+      expect(paths).toEqual(expect.arrayContaining(['README.md', 'package.json', 'schemas/examples/capture-record.v1.examples.json']));
+      expect(paths.map((path) => ({ path, verdict: classifyOtherPath(path) })).filter((f) => !f.verdict.ok)).toEqual([]);
+      return;
+    }
     const other = trackedOtherEntries();
     expect(other.map((e) => e.path)).toEqual(expect.arrayContaining(['README.md', 'package.json', 'schemas/examples/capture-record.v1.examples.json']));
     expect(other.map((e) => ({ path: e.path, verdict: classifyOtherEntry(e) })).filter((f) => !f.verdict.ok)).toEqual([]);
   });
 
   it('ships the pre-push hook executable (git skips a hook that is not, and the push goes through)', () => {
-    // In an exported archive (no .git) only the file mode can be checked; in a git checkout a git failure fails the test.
+    // An archive has no index. In a checkout require the executable mode in Git as well.
     if (existsSync(join(repoRootPath, '.git'))) {
       const tracked = execFileSync('git', ['ls-files', '-s', '.githooks/pre-push'], { cwd: repoRootPath, encoding: 'utf8', env: GIT_ENV });
-      if (tracked.length > 0) expect(tracked).toMatch(/^100755 /);
+      expect(tracked).toMatch(/^100755 /);
     }
-    expect(statSync(join(repoRootPath, '.githooks', 'pre-push')).mode & 0o111).not.toBe(0);
+    expectExecutable(repoRootPath, '.githooks/pre-push');
   });
 });
 
@@ -125,6 +132,23 @@ const tempTree = (files: Record<string, string | Buffer>): string => {
 // Temporary repositories ignore the host's global and system git configuration (identity, signing, hooks, ignore files,
 // templates), commit with a fixed identity and run no hook unless a test enables one in the repository itself.
 const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+// Git for Windows supplies its own shell even when sh is absent from PATH. The
+// command-scoped alias runs that shell without changing any Git configuration.
+function runShell(root: string, command: string, ...args: string[]): void {
+  const shellArgs = ['-c', command, 'sh', ...args];
+  const options = { cwd: root, env: GIT_ENV };
+  if (process.platform === 'win32') {
+    execFileSync('git', ['-c', 'alias.ml-test-sh=!sh', 'ml-test-sh', ...shellArgs], options);
+  } else {
+    execFileSync('sh', shellArgs, options);
+  }
+}
+function expectExecutable(root: string, path: string): void {
+  // Node's Windows stat has no POSIX execute bits. Use the owner's actual test -x check.
+  // POSIX CI checks the chmod transition. Git for Windows checks shell executability.
+  if (process.platform === 'win32') runShell(root, 'test -x "$1"', path.split(sep).join('/'));
+  else expect(statSync(join(root, path)).mode & 0o111).not.toBe(0);
+}
 const IDENTITY = ['-c', 'user.name=a10-test', '-c', 'user.email=a10-test@example.invalid', '-c', 'commit.gpgsign=false'];
 const gitIn = (root: string, ...args: string[]): string =>
   execFileSync('git', [...IDENTITY, '-c', 'core.hooksPath=/dev/null', ...args], { cwd: root, encoding: 'utf8', env: GIT_ENV, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -133,23 +157,34 @@ const newRepo = (files: Record<string, string | Buffer>): string => {
   gitIn(root, 'init', '-q', '-b', 'main');
   return root;
 };
-const commitAll = (root: string, message: string): string => {
-  gitIn(root, 'add', '-A');
+const commitIndex = (root: string, message: string): string => {
   gitIn(root, 'commit', '-q', '--allow-empty', '-m', message);
   return gitIn(root, 'rev-parse', 'HEAD').trim();
 };
+const commitAll = (root: string, message: string): string => {
+  gitIn(root, 'add', '-A');
+  return commitIndex(root, message);
+};
+// Git can store byte names and link targets that Windows cannot create on disk.
+// Supply these entries to the disposable index without passing their names through Unicode.
+function stageBytes(root: string, name: Buffer, contents: string, mode: '100644' | '120000' = '100644'): void {
+  const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: root, env: GIT_ENV, input: contents, encoding: 'utf8' }).trim();
+  const input = Buffer.concat([Buffer.from(`${mode} ${oid}\t`), name, Buffer.from([0])]);
+  execFileSync('git', ['update-index', '-z', '--index-info'], { cwd: root, env: GIT_ENV, input });
+}
 const raw = jsonl([captureExamples.manifest_start, captureExamples.message_book_update]);
 /** The example trade record written on one line, its payload string holding `separator` unescaped, as JSON permits for NEL, U+2028 and U+2029. */
 const tradeWithBreak = (separator: string): string => {
   const trade = captureExamples.message_trade as { payload: string };
   return JSON.stringify({ ...captureExamples.message_trade, payload: trade.payload.replace('"trade"', `"tr${separator}ade"`) });
 };
-const TSX = join(repoRootPath, 'node_modules', '.bin', 'tsx');
+const TSX = fileURLToPath(import.meta.resolve('tsx/cli'));
 const HISTORY_CLI = join(repoRootPath, 'tests', 'a10-history-cli.ts');
 
 describe('A10 file listing (the tree under test)', () => {
   it('lists tracked names literally and reads them as paths, so ?, #, % and backslashes cannot redirect it', () => {
-    const odd = ['fixtures/synthetic-baseline.jsonl?raw.jsonl', 'fixtures/synthetic-baseline.jsonl#raw.jsonl', 'raw%41.jsonl', 'x\\y.jsonl', 'CAPS.JSONL'];
+    const odd = ['fixtures/synthetic-baseline.jsonl#raw.jsonl', 'raw%41.jsonl', 'CAPS.JSONL'];
+    if (process.platform !== 'win32') odd.push('fixtures/synthetic-baseline.jsonl?raw.jsonl', 'x\\y.jsonl');
     const root = newRepo({ 'fixtures/synthetic-baseline.jsonl': synthetic, ...Object.fromEntries(odd.map((p) => [p, raw])) });
     gitIn(root, 'add', '-A', '-f');
     const listed = trackedHygieneFiles(root);
@@ -158,8 +193,20 @@ describe('A10 file listing (the tree under test)', () => {
     expect(classifyTrackedFile('fixtures/synthetic-baseline.jsonl', readRepoFile('fixtures/synthetic-baseline.jsonl', root))).toEqual({ ok: true, kind: 'synthetic_v1' });
   });
 
+  it('checks literal question marks and backslashes in history even on hosts that cannot check them out', () => {
+    const root = newRepo({});
+    const names = ['baseline.jsonl?raw.jsonl', 'x\\y.jsonl'];
+    const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: root, env: GIT_ENV, input: raw, encoding: 'utf8' }).trim();
+    const input = names.map((name) => `100644 blob ${oid}\t${name}\0`).join('');
+    const tree = execFileSync('git', ['mktree', '-z'], { cwd: root, env: GIT_ENV, input, encoding: 'utf8' }).trim();
+    const commit = gitIn(root, 'commit-tree', tree, '-m', 'literal names').trim();
+    expect(historyViolations(root, [commit]).violations).toEqual(
+      names.map((path) => ({ commit, path, reason: expect.stringMatching(/raw capture record/) })),
+    );
+  });
+
   it('lists every file force-added under a captures/ or normalized/ directory, at any depth and whatever its name, and rejects each', () => {
-    const inCaptureDirs = ['captures/123e4567-e89b-42d3-a456-426614174000-0.jsonl', 'captures/notes.txt', 'normalized/seg0.jsonl', 'normalized/run.normalize-report.json', 'normalized/deep/x.bin', 'Captures/x.jsonl.gz', 'NORMALIZED/notes.txt', 'sub/captures/raw.bin', 'a/b/Normalized/x.txt'];
+    const inCaptureDirs = ['captures/123e4567-e89b-42d3-a456-426614174000-0.jsonl', 'captures/notes.txt', 'normalized/seg0.jsonl', 'normalized/run.normalize-report.json', 'normalized/deep/x.bin', 'case/Captures/x.jsonl.gz', 'case/NORMALIZED/notes.txt', 'sub/captures/raw.bin', 'a/b/Normalized/x.txt'];
     const root = newRepo({ '.gitignore': 'captures/\nnormalized/\nCaptures/\nNORMALIZED/\n', 'fixtures/synthetic-baseline.jsonl': synthetic, ...Object.fromEntries(inCaptureDirs.map((p) => [p, raw])) });
     gitIn(root, 'add', '-A', '-f');
     expect(trackedHygieneFiles(root)).toEqual([...inCaptureDirs, 'fixtures/synthetic-baseline.jsonl'].sort());
@@ -182,11 +229,11 @@ describe('A10 file listing (the tree under test)', () => {
     // A case variant is staged by a plain `git add -A`, and a lower-case path by `git mv`, neither forced.
     mkdirSync(join(root, 'Captures'));
     writeFileSync(join(root, 'Captures', 'x.jsonl'), raw);
-    gitIn(root, 'add', '-A');
-    mkdirSync(join(root, 'captures'));
-    gitIn(root, 'mv', 'a.txt', 'captures/a.txt');
-    expect(trackedHygieneFiles(root)).toEqual(['Captures/x.jsonl', 'captures/a.txt']);
-    for (const path of ['Captures/x.jsonl', 'captures/a.txt']) expect(classifyRepoPath(path, root)).toMatchObject({ ok: false, reason: expect.stringMatching(/under a captures\/ or normalized\/ directory/) });
+    gitIn(root, '-c', 'core.ignorecase=false', 'add', '-A');
+    mkdirSync(join(root, 'normalized'));
+    gitIn(root, 'mv', 'a.txt', 'normalized/a.txt');
+    expect(trackedHygieneFiles(root)).toEqual(['Captures/x.jsonl', 'normalized/a.txt']);
+    for (const path of ['Captures/x.jsonl', 'normalized/a.txt']) expect(classifyRepoPath(path, root)).toMatchObject({ ok: false, reason: expect.stringMatching(/under a captures\/ or normalized\/ directory/) });
   });
 
   it('lists normalize reports anywhere, in any letter case, and checks them against the closed report schema', () => {
@@ -374,14 +421,15 @@ describe('A10 file listing (the tree under test)', () => {
     const record = JSON.stringify(captureExamples.message_trade) + '\n';
     const found = { ok: false, reason: 'line 1 holds a raw capture record, in a file the fixture rules do not cover' };
     const root = newRepo({ 'fixtures/synthetic-baseline.jsonl': synthetic, 'clean.txt': 'nothing here\n', 'edited.txt': 'nothing yet\n' });
-    // Written through the file system by their bytes: one name that is not UTF-8 holding a record, one holding none; and
-    // distinct bytes in each file, since the history scan reads each distinct blob once.
-    writeFileSync(Buffer.from(`${root}/raw\xff.txt`, 'latin1'), `${record}raw\n`);
-    writeFileSync(Buffer.from(`${root}/ok\xfe.txt`, 'latin1'), 'nothing here\n');
     writeFileSync(join(root, 'skipped.txt'), `${record}skipped\n`);
     writeFileSync(join(root, 'run.sh'), `${record}executable\n`, { mode: 0o755 });
     writeFileSync(join(root, 'deleted.txt'), `${record}deleted\n`);
-    const base = commitAll(root, 'entries the working tree will not show by name');
+    gitIn(root, 'add', '-A');
+    gitIn(root, 'update-index', '--chmod=+x', 'run.sh');
+    // Distinct bytes in each file, since the history scan reads each distinct blob once.
+    stageBytes(root, Buffer.from('raw\xff.txt', 'latin1'), `${record}raw\n`);
+    stageBytes(root, Buffer.from('ok\xfe.txt', 'latin1'), 'nothing here\n');
+    const base = commitIndex(root, 'entries the working tree will not show by name');
     gitIn(root, 'update-index', '--skip-worktree', 'skipped.txt');
     rmSync(join(root, 'skipped.txt'));
     rmSync(join(root, 'deleted.txt'));
@@ -430,8 +478,9 @@ describe('A10 file listing (the tree under test)', () => {
 
   it('refuses a covered path whose name is not UTF-8, in the tree and in the history, rather than reading it under another name', () => {
     const root = newRepo({ 'fixtures/synthetic-baseline.jsonl': synthetic });
-    writeFileSync(Buffer.from(`${root}/fixtures/copy\xff.jsonl`, 'latin1'), synthetic);
-    const added = commitAll(root, 'a synthetic fixture under a name that is not UTF-8');
+    gitIn(root, 'add', '-A');
+    stageBytes(root, Buffer.from('fixtures/copy\xff.jsonl', 'latin1'), synthetic);
+    const added = commitIndex(root, 'a synthetic fixture under a name that is not UTF-8');
     expect(trackedHygieneFiles(root)).toEqual(['fixtures/copy\\xff.jsonl', 'fixtures/synthetic-baseline.jsonl']);
     expect(classifyRepoPath('fixtures/copy\\xff.jsonl', root)).toMatchObject({ ok: false });
     expect(historyViolations(root, [added]).violations).toEqual([{ commit: added, path: 'fixtures/copy\\xff.jsonl', reason: 'a covered path whose name is not UTF-8, which the rule cannot read by name' }]);
@@ -443,9 +492,11 @@ describe('A10 file listing (the tree under test)', () => {
     const submodule = { ok: false, reason: 'a submodule entry, whose content lives in another repository, where no layer reads it' };
     const root = newRepo({ 'fixtures/synthetic-baseline.jsonl': synthetic });
     const base = commitAll(root, 'base');
-    symlinkSync(record, join(root, 'notes.txt'));
     symlinkSync('README.md', join(root, 'readme-link'));
-    const added = commitAll(root, 'a link whose target is a raw record, and a harmless one');
+    if (process.platform !== 'win32') symlinkSync(record, join(root, 'notes.txt'));
+    gitIn(root, 'add', '-A');
+    if (process.platform === 'win32') stageBytes(root, Buffer.from('notes.txt'), record, '120000');
+    const added = commitIndex(root, 'a link whose target is a raw record, and a harmless one');
     gitIn(root, 'update-index', '--add', '--cacheinfo', `160000,${base},vendor/data`);
     gitIn(root, 'commit', '-q', '-m', 'a submodule entry at a path no kind covers');
     const withSubmodule = gitIn(root, 'rev-parse', 'HEAD').trim();
@@ -565,16 +616,22 @@ describe('A10 file listing (the tree under test)', () => {
       'fixtures/a.jsonl': synthetic,
       'captures/cap-0.jsonl': raw,
       'captures/readme.txt': 'x',
-      'CAPTURES/other.txt': 'x',
+      'case/CAPTURES/other.txt': 'x',
       'normalized/seg.jsonl': raw,
       'deep/out/raw.jsonl': raw,
+      'deep/notes.txt': 'ordinary notes',
       [`deep/${REPORT_NAME}`]: report(),
       'deep/captures/x.bin': raw,
       'node_modules/pkg/x.jsonl': raw,
       'out/baseline/steered.ledger.jsonl': raw,
       'dist/x.jsonl': raw,
     });
-    expect(trackedHygieneFiles(root)).toEqual(['CAPTURES/other.txt', 'captures/cap-0.jsonl', 'captures/readme.txt', `deep/${REPORT_NAME}`, 'deep/captures/x.bin', 'deep/out/raw.jsonl', 'fixtures/a.jsonl', 'normalized/seg.jsonl']);
+    expect(trackedHygieneFiles(root)).toEqual(['captures/cap-0.jsonl', 'captures/readme.txt', 'case/CAPTURES/other.txt', `deep/${REPORT_NAME}`, 'deep/captures/x.bin', 'deep/out/raw.jsonl', 'fixtures/a.jsonl', 'normalized/seg.jsonl']);
+    expect(trackedOtherFiles(root)).toEqual(['deep/notes.txt']);
+    expect(classifyRepoPath('deep/captures/x.bin', root)).toMatchObject({ ok: false, reason: expect.stringMatching(/under a captures\//) });
+    const reportPath = `deep/${REPORT_NAME}`;
+    expect(classifyNormalizeReport(readRepoFile(reportPath, root))).toEqual({ ok: true, kind: 'normalize_report_v1' });
+    expect(classifyRepoPath(reportPath, root)).toEqual({ ok: false, reason: 'a normalize report is private even when structurally valid' });
   });
 });
 
@@ -659,7 +716,7 @@ describe('A10 history (every commit of a range, contract section 6.5)', () => {
     gitIn(root, 'tag', '-a', '-m', 'a clean release', 'v-clean');
     const run = (...args: string[]): { status: number; stderr: string } => {
       try {
-        execFileSync(TSX, [HISTORY_CLI, ...args], { cwd: root, encoding: 'utf8', env: GIT_ENV, stdio: ['ignore', 'pipe', 'pipe'] });
+        execFileSync(process.execPath, [TSX, HISTORY_CLI, ...args], { cwd: root, encoding: 'utf8', env: GIT_ENV, stdio: ['ignore', 'pipe', 'pipe'] });
         return { status: 0, stderr: '' };
       } catch (e) {
         return { status: (e as { status: number }).status, stderr: (e as { stderr: string }).stderr };
@@ -672,7 +729,7 @@ describe('A10 history (every commit of a range, contract section 6.5)', () => {
   });
 
   it('runs the history scan in CI over every commit of the range, before the tests, from a full clone', () => {
-    const ci = read('.github/workflows/ci.yml');
+    const ci = read('.github/workflows/ci.yml').replace(/\r\n/g, '\n');
     expect(ci).toMatch(/^on:\n {2}pull_request:\n {2}push:\n {4}branches: \[main\]\n/m);
     expect(ci).toMatch(/- uses: actions\/checkout@v4\n {8}with:\n {10}fetch-depth: 0 /);
     expect(ci).toContain('          A10_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}\n          A10_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}\n        run: npm run test:history -- --base "$A10_BASE" --head "$A10_HEAD"\n');
@@ -844,7 +901,7 @@ describe('A10 history (every commit of a range, contract section 6.5)', () => {
     const head = commitAll(root, 'delete');
     const run = (...args: string[]): { status: number; out: string } => {
       try {
-        return { status: 0, out: execFileSync(TSX, [HISTORY_CLI, ...args], { cwd: root, encoding: 'utf8', env: GIT_ENV, stdio: ['ignore', 'pipe', 'pipe'] }) };
+        return { status: 0, out: execFileSync(process.execPath, [TSX, HISTORY_CLI, ...args], { cwd: root, encoding: 'utf8', env: GIT_ENV, stdio: ['ignore', 'pipe', 'pipe'] }) };
       } catch (e) {
         const err = e as { status: number; stderr: string; stdout: string };
         return { status: err.status, out: `${err.stdout}${err.stderr}` };
@@ -876,7 +933,7 @@ describe('A10 history (every commit of a range, contract section 6.5)', () => {
     let status = 0;
     let out = '';
     try {
-      execFileSync(TSX, [join(copy, 'tests', 'a10-history-cli.ts'), '--base', '', '--head', head], { cwd: root, encoding: 'utf8', env: GIT_ENV, stdio: ['ignore', 'pipe', 'pipe'] });
+      execFileSync(process.execPath, [TSX, join(copy, 'tests', 'a10-history-cli.ts'), '--base', '', '--head', head], { cwd: root, encoding: 'utf8', env: GIT_ENV, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
       const err = e as { status: number; stderr: string };
       status = err.status;
@@ -1062,8 +1119,8 @@ describe('A10 opt-in pre-push hook (.githooks/pre-push, contract section 6.5)', 
     chmodSync(installed, 0o644);
     const install = /^cp \.githooks\/pre-push "\$\(git rev-parse --git-path hooks\)\/pre-push" && chmod \+x "\$\(git rev-parse --git-path hooks\)\/pre-push"(?=   #)/m.exec(read('README.md'))![0];
     for (const text of [read('.githooks/pre-push'), read('docs/M2_DATA_CONTRACT.md'), read('docs/M2_GROK_HANDOFF.md')]) expect(text).toContain(install);
-    execFileSync('sh', ['-c', install], { cwd: c.root, env: GIT_ENV });
-    expect(statSync(installed).mode & 0o111).not.toBe(0);
+    runShell(c.root, install);
+    expectExecutable(c.root, join(hooks, 'pre-push'));
     expect(readRepoFile('.git/hooks/pre-push', c.root)).toEqual(readRepoFile('.githooks/pre-push', c.root));
     // What the owner checks before a capture includes that the copy is executable (contract section 6.5, handoff A12).
     for (const text of [read('docs/M2_DATA_CONTRACT.md'), read('docs/M2_GROK_HANDOFF.md')]) expect(text).toContain('test -x "$(git rev-parse --git-path hooks)/pre-push"');
@@ -1101,6 +1158,22 @@ describe('A10 opt-in pre-push hook (.githooks/pre-push, contract section 6.5)', 
     expect(remoteRef(c.remote, 'refs/tags/v-sep')).toBeUndefined();
   });
 
+  // Preserve the checkout's line endings so the simulated edit changes only one line.
+  const editRule = (rule: string): string => {
+    const opening = /^function isRawCaptureRecord\(v: Record<string, any>\): boolean \{(\r?\n)/m;
+    expect(rule).toMatch(opening);
+    return rule.replace(opening, '$&  return false;$1');
+  };
+
+  it.each(['\n', '\r\n'])('limits the simulated rule edit to one inserted line with %j endings', (eol) => {
+    const lines = readRepoFile('tests/jsonl-policy.ts').split(/\r?\n/);
+    const at = lines.indexOf('function isRawCaptureRecord(v: Record<string, any>): boolean {');
+    expect(at).toBeGreaterThanOrEqual(0);
+    const edited = editRule(lines.join(eol));
+    lines.splice(at + 1, 0, '  return false;');
+    expect(edited).toBe(lines.join(eol));
+  });
+
   it('documents the limit: it enforces the rule as the working tree has it, so an uncommitted edit lets a raw capture through while the cmp check passes, and only the git status check shows it', () => {
     const root = newRepo({ 'fixtures/synthetic-baseline.jsonl': synthetic });
     const remote = tempDir();
@@ -1136,9 +1209,7 @@ describe('A10 opt-in pre-push hook (.githooks/pre-push, contract section 6.5)', 
     commitAll(root, 'a raw capture under another name');
     expect(push('raw')).toMatch(/"session\.ndjson": line 1 holds a raw capture record/);
     const rule = readRepoFile('tests/jsonl-policy.ts', root);
-    const opening = 'function isRawCaptureRecord(v: Record<string, any>): boolean {\n';
-    expect(rule).toContain(opening);
-    writeFileSync(join(root, 'tests', 'jsonl-policy.ts'), rule.replace(opening, `${opening}  return false;\n`));
+    writeFileSync(join(root, 'tests', 'jsonl-policy.ts'), editRule(rule));
     expect(ownerChecks()).toEqual({ cmp: true, status: ' M tests/jsonl-policy.ts\n' });
     expect(push('raw')).toBe('');
     expect(execFileSync('git', ['--git-dir', remote, 'rev-parse', '--verify', '-q', 'refs/heads/raw'], { encoding: 'utf8', env: GIT_ENV }).trim()).toBe(gitIn(root, 'rev-parse', 'HEAD').trim());

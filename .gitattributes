@@ -1,0 +1,4 @@
+# Keep the shell interpreter line portable. The synthetic fixtures are byte-exact
+# serializer output, so Git must preserve their bytes on both checkout and add.
+/.githooks/pre-push text eol=lf
+/fixtures/synthetic-*.jsonl -text

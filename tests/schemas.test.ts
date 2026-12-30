@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 const addFormats = addFormatsModule.default;
 const repoRoot = new URL('../', import.meta.url);
+const readMarkdown = (path: string): string => readFileSync(new URL(path, repoRoot), 'utf8').replace(/\r\n/g, '\n');
 const readJson = (path: string): unknown => JSON.parse(readFileSync(new URL(path, repoRoot), 'utf8'));
 
 type Json = Record<string, any>;
@@ -1055,8 +1056,8 @@ describe('normalize-report.v1 schema (closed: the data boundary of the report, c
 
 // The contract's text and the schemas must name the same codes, so neither can drift from the other unnoticed.
 describe('the contract text and the schemas agree (docs/M2_DATA_CONTRACT.md)', () => {
-  const contract = readFileSync(new URL('docs/M2_DATA_CONTRACT.md', repoRoot), 'utf8');
-  const handoff = readFileSync(new URL('docs/M2_GROK_HANDOFF.md', repoRoot), 'utf8');
+  const contract = readMarkdown('docs/M2_DATA_CONTRACT.md');
+  const handoff = readMarkdown('docs/M2_GROK_HANDOFF.md');
   const captureSchema = readJson(CAPTURE_SCHEMA) as Json;
   const reportSchema = readJson(REPORT_SCHEMA) as Json;
   const ticked = (text: string): string[] => [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
@@ -1300,7 +1301,7 @@ describe('the contract text and the schemas agree (docs/M2_DATA_CONTRACT.md)', (
   // "unchanged"): the header block's keys, except those it gives synthetic fixtures only, and the fields it names for
   // every event, a book event and a trade event (review of 66c19e2, M7).
   it('refuses a recorded header or an event without any field docs/EVENT_SCHEMA.md gives it', () => {
-    const events = readFileSync(new URL('docs/EVENT_SCHEMA.md', repoRoot), 'utf8');
+    const events = readMarkdown('docs/EVENT_SCHEMA.md');
     const block = JSON.parse(/## Header \(first line\)\n\n```json\n([\s\S]*?)\n```/.exec(events)![1]!) as Json;
     const syntheticOnly = ['syntheticLabel', 'generator', 'generatorVersion', 'seed'];
     expect(events).toMatch(/`synthetic: true` requires `syntheticLabel`/);

@@ -6,9 +6,12 @@ import { join } from 'node:path';
 import { DEFAULT_BASE, Ledger, SYNTHETIC_LABEL, loadFixture, windowsCovered, type LedgerEntry } from '../src/index.js';
 
 describe('cli', () => {
+  const replay = (out: string, windows: string): string =>
+    execFileSync(process.execPath, ['--import', 'tsx', 'src/cli/main.ts', 'replay', '--scenario', 'baseline', '--out', out, '--windows', windows], { encoding: 'utf8', stdio: 'pipe' });
+
   it('replays a scenario, prints the synthetic label, and writes results + verifiable ledgers', () => {
     const out = mkdtempSync(join(tmpdir(), 'markout-cli-'));
-    const stdout = execFileSync('node_modules/.bin/tsx', ['src/cli/main.ts', 'replay', '--scenario', 'baseline', '--out', out, '--windows', '4'], { encoding: 'utf8' });
+    const stdout = replay(out, '4');
     expect(stdout).toContain(SYNTHETIC_LABEL);
     expect(stdout).toContain('Run comparison');
     expect(stdout).toMatch(/no_trade\s+0/);
@@ -29,7 +32,7 @@ describe('cli', () => {
 
   function replayFails(out: string, windows: string): { status: number | null; stdout: string; stderr: string } {
     try {
-      execFileSync('node_modules/.bin/tsx', ['src/cli/main.ts', 'replay', '--scenario', 'baseline', '--out', out, '--windows', windows], { encoding: 'utf8', stdio: 'pipe' });
+      replay(out, windows);
     } catch (err) {
       return err as { status: number | null; stdout: string; stderr: string };
     }
