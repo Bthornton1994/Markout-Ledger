@@ -136,6 +136,36 @@ describe('outcomes are unavailable until their measurement horizon has elapsed',
     // markout for a buy at 99.90 vs mid 100.01 over 0.5 units = +0.055
     expect(outcomes[0]!.markout).toBe('0.055000');
     expect(outcomes[0]!.status).toBe('measured');
+    // 0.055 / 49.95 * 10,000 = 11.011011... bps. The pending window has no denominator.
+    expect(w0.outcomes.measuredThisWindow[0]!.avgMarkoutBps).toBe('0.000000');
+    expect(outcomes[0]!.markoutBps).toBe('11.011011');
+    expect(w1.outcomes.measuredThisWindow[0]!.avgMarkoutBps).toBe('11.011011');
+  });
+
+  it('reports signed fractional basis points and weights cumulative markout by measured notional', async () => {
+    const fixture = makeFixture([
+      ...flatBooks(0, 3000, '127.99', '128.00'),
+      trade(200, '128.01', '0.25', 'buy'),
+      trade(2800, '128.01', '0.75', 'buy'),
+      ...flatBooks(3100, 6000, '128.00', '128.01'),
+    ]);
+    const r = await replay({
+      fixture,
+      policy: fixedQuotePolicy({ ask: '128.00' }),
+      controller: new ScriptedController({}),
+      config: testConfig({ outcomeHorizonsMs: [1000] }),
+    });
+
+    // Sells at 128, measured against 127.995 and 128.005. Notionals are 32 and 96.
+    const windows = r.ledger.ofType('controller_input').map((e) => e.review.outcomes);
+    expect(r.ledger.ofType('outcome').map((o) => [o.markout, o.markoutBps])).toEqual([
+      ['0.001250', '0.390625'],
+      ['-0.003750', '-0.390625'],
+    ]);
+    expect(windows.map((w) => w.measuredThisWindow[0]!.avgMarkoutBps)).toEqual(['0.390625', '-0.390625']);
+    // -0.0025 / 128 * 10,000 = -0.1953125 bps, rounded once, away from zero.
+    expect(windows[1]!.cumulative[0]!.avgMarkoutBps).toBe('-0.195313');
+    expect(r.summary.outcomes[0]).toMatchObject({ count: 2, sumMarkout: '-0.002500', avgMarkoutBps: '-0.195313' });
   });
 
   it('a fill whose horizon extends past the end of the replay stays pending', async () => {
