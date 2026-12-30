@@ -14,7 +14,7 @@ Context only: this file was written against `main` at `c408f79f9ed154191b065d1da
 | C3 | UNMET | ________ |
 | C5 | UNMET | ________ |
 
-Where the owner posts: a nonprivileged attestation on pull request #3 (`https://github.com/Bthornton1994/Markout-Ledger/pull/3`). The owner keeps the underlying record (Kraken's written reply, or counsel's opinion) and does not post it. Nothing privileged is posted, subject to counsel's advice about what may be disclosed. Filling a blank in this file is a later owner change; the committed copy keeps every blank.
+The owner posts only a nonprivileged attestation on [pull request #3](https://github.com/Bthornton1994/Markout-Ledger/pull/3). Keep the underlying record and any consent or advice private. Leave every field in the committed copy blank.
 
 ## Personal use on one owner-operated account
 
@@ -22,7 +22,7 @@ Synthetic development, fault testing and replay can proceed offline. Do not conn
 
 | Before | Owner checks | What may go on pull request #3 |
 | --- | --- | --- |
-| P0 reference listing | C2 for three private uses and the separate retention answer, plus same-day C3 | Dated nonprivileged outcomes and eligibility yes/no only |
+| P0 reference listing | C2 for three private uses, a discard or separately permitted retention choice, and same-day C3 | Dated nonprivileged outcomes, payload choice and eligibility yes/no only |
 | Precision decision | Owner completes P0 privately | Completion date and PR-0 or substitute choice only |
 | Any market capture | Cleared implementation and dependent changes, P0, C1 and C4, current C2 and C3, plus C5 | Gate decisions only. Keep A12 evidence private |
 | Trading on the account | Separate approval, account permissions, tested risk limits, emergency stop and recovery | None of these data gates authorizes orders |
@@ -31,7 +31,7 @@ Keep actual locations, account identifiers, private advice and venue-derived dat
 
 ## C2, rights and terms (UNMET)
 
-C2 is UNMET until every one of the three private uses below is cleared separately under route (a) or route (b) and the owner's nonprivileged attestation covering each is posted on pull request #3.
+C2 stays UNMET until the owner review of current terms covers each of the three private uses below and the owner posts the required nonprivileged attestation on pull request #3.
 
 The three private uses (decision section 1, C2)
 
@@ -41,13 +41,13 @@ The three private uses (decision section 1, C2)
 
 Publication is excluded. No fourth permission is required or accepted. Keep venue values, hashes, reports and results private.
 
-The two routes are defined in decision section 1, C2, and only as written there. In short, route (a) is Kraken's written permission for the use, or Kraken's written clarification concluding that it is permitted, and route (b) is a lawyer's written opinion on the terms under the full test that section 1, C2 states, with that section's limits on what a lawyer can clear. Neither is restated here as a substitute for that text.
+The owner may review the current terms directly. If they clearly permit a use without further consent, the project requires no outside letter or legal opinion. Stop if a use is prohibited, permission is unclear or required consent is missing. Obtain any required consent from Kraken in the form the terms require. Follow [decision §1 C2](M2_DATA_SOURCE_DECISION.md#1-decision) for scope, limits and expiry.
 
 Evidence the owner supplies for C2, on pull request #3:
 
-1. For each of uses (i) to (iii): the record's date; its source (Kraken, or counsel acting for the owner); the terms and uses it addresses; and its outcome for that use. A record that is silent on a use, or concludes against it, does not clear it.
-2. The P0 payload retention answer: whether retaining the P0 listing's venue payload on the owner's host is covered by a clearance. Use (ii) names only the raw captures. For the P0 listing this answer is part of C2, and the P0 listing does not run until it is posted.
-3. Currency: before the P0 listing, and again before each capture day, a dated confirmation that the terms and uses the attested clearance relied on are unchanged as read that day. A changed term leaves C2 UNMET for the affected use until it is cleared again and attested.
+1. For each use, give the date of the owner's review, source and applicable terms, scope, outcome and limits. Confirm any required consent without sharing it. Public availability and private use alone grant no permission.
+2. P0 payload retention answer. Discard the P0 response by default. Post the choice before P0. Retain it only with separate permission under C2. This includes any required consent. Use (ii) does not cover this response. The access check always applies.
+3. Currency: before the P0 listing, and again before each capture day, confirm the date of the reading, unchanged terms and uses, and continuing validity of any required consent. Recheck and attest affected uses again if anything changes.
 
 Model training on captures, redistribution and publication of recorded or derived data are excluded.
 

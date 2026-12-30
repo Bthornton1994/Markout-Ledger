@@ -29,6 +29,9 @@ describe('owner gate status stays UNMET and blank', () => {
   it('names the evidence each gate needs without supplying it', () => {
     for (const use of ['(i)', '(ii)', '(iii)']) expect(status).toContain(`- ${use} `);
     expect(status).toMatch(/P0 payload retention answer/);
+    expect(status).toContain('The owner may review the current terms directly.');
+    expect(status).toContain('Stop if a use is prohibited, permission is unclear or required consent is missing.');
+    expect(status).toContain('Discard the P0 response by default.');
     expect(status).toContain('Publication is excluded.');
     expect(status).not.toContain('| Use (iv)');
     expect(status).toContain('Only two dated yes answers pass.');
@@ -60,6 +63,8 @@ describe('owner P0 readiness is owner only and not authorized', () => {
   it('keeps P0 away from agents and the venue payload out of the repository, and keeps capture behind C5', () => {
     expect(p0).toMatch(/every agent, subagent or automated session never run P0/);
     expect(p0).toContain('Keep the instrument list, precision, increments, status and all hashes private.');
+    expect(p0).toContain('Discard the P0 response by default.');
+    expect(p0).toContain('Retain it only with separate permission under C2.');
     expect(p0).not.toContain('derived statement');
     expect(p0).toMatch(/Never commit it, never paste it into a pull request/);
     expect(p0).toMatch(/C5 is not required for P0\. C5 is required before any capture/);
@@ -78,6 +83,11 @@ describe('scripts/gate-status-check.mjs', () => {
     expect(r.stderr).toBe('');
     expect(r.status).toBe(0);
     expect(r.stdout).toMatch(/C2, C3 and C5 are UNMET/);
+    expect(r.stdout).toContain('owner review of current terms');
+    expect(r.stdout).toContain('no outside letter or legal opinion is required');
+    expect(r.stdout).toContain('Stop if a use is prohibited, permission is unclear or required consent is missing.');
+    expect(r.stdout).toContain('Discard the P0 response by default.');
+    expect(r.stdout).not.toContain('Kraken or counsel');
     for (const gate of ['  C2 ', '  C3 ', '  C5 ']) expect(r.stdout).toContain(gate);
     expect(r.stdout).not.toMatch(/\bmet\b/i);
   });
@@ -92,10 +102,21 @@ describe('scripts/gate-status-check.mjs', () => {
   it.each([
     ['docs/OWNER_GATE_STATUS.md', '| C3 | UNMET | ________ |', '| C3 | MET | 2026-09-30 |'],
     ['docs/OWNER_GATE_STATUS.md', 'Publication is excluded.', 'Publication is allowed.'],
+    ['docs/OWNER_GATE_STATUS.md', 'owner review of current terms', 'review by counsel only'],
+    ['docs/POST_MERGE_OWNER_PACKET.md', 'Stop if a use is prohibited, permission is unclear or required consent is missing.', 'Proceed if uncertain.'],
+    ['docs/OWNER_P0_READINESS.md', 'Discard the P0 response by default.', 'Keep the response by default.'],
+    ['docs/OWNER_GATE_STATUS.md', '| Pull request #3 attestation comment | ________ |', ''],
+    ['docs/OWNER_GATE_STATUS.md', '| P0 payload retention answer | ________ |',
+      '| P0 payload retention answer | ________ |\n| P0 payload retention answer | ________ |'],
     ['docs/OWNER_GATE_STATUS.md', '| Use (iii) record date, source, outcome | ________ |', ''],
     ['docs/OWNER_GATE_STATUS.md', '| Use (iii) record date, source, outcome | ________ |',
       '| Use (iii) record date, source, outcome | ________ |\n| Use (iv) record date, source, outcome | ________ |'],
     ['docs/OWNER_GATE_STATUS.md', '| P0 payload retention answer | ________ |', '| P0 payload retention answer | covered |'],
+    ['docs/OWNER_GATE_STATUS.md', '| P0 payload retention answer | ________ |', ''],
+    ['docs/OWNER_GATE_STATUS.md', '| Currency confirmation date before the P0 listing | ________ |', ''],
+    ['docs/OWNER_P0_READINESS.md', '| C2 attestation on pull request #3, all three private uses | ________ |', ''],
+    ['docs/OWNER_P0_READINESS.md', '| C2 P0 payload retention answer on pull request #3 | ________ |', ''],
+    ['docs/OWNER_P0_READINESS.md', '| C2 currency confirmation date before the listing | ________ |', ''],
     ['docs/OWNER_P0_READINESS.md', '| Listing date | ________ |', '| Listing date | 2026-09-30 |'],
     ['docs/POST_MERGE_OWNER_PACKET.md', '| C5 | ________ |', '| C5 | read 2026-09-30 |'],
     ['docs/DEPLOYMENT_ROLLBACK.md', '| C2 | ________ |', '| C2 | attested |'],
